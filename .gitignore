@@ -1,0 +1,20 @@
+# runtime data (sessions, workspaces, config with API keys) — never commit
+data/
+
+# python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# media build artifacts
+*.mp4
+*.wav
+*.zip
+tests/e2e_transcript.json
+
+# editor / OS
+.DS_Store
+.idea/
+.vscode/
