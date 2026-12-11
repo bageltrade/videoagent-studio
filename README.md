@@ -50,13 +50,14 @@ Connect it to **any OpenAI-compatible API** (NVIDIA NIM, OpenAI, OpenRouter, Oll
 # 1. Update Termux
 pkg update && pkg upgrade -y
 
-# 2. Install core packages
-pkg install -y python git ffmpeg
+# 2. Install core packages (build-essential + rust = compilers for Python packages)
+pkg install -y python git ffmpeg build-essential rust
 pkg install -y python-numpy python-pillow
 
-# 3. Install Python libraries
-pip install --upgrade pip
-pip install fastapi "uvicorn[standard]" httpx edge-tts imageio-ffmpeg
+# 3. Install Python libraries (NOTE: plain "uvicorn", NOT "uvicorn[standard]"
+#    — the [standard] extras (uvloop/watchfiles) cannot build on Android)
+pip install --upgrade pip setuptools wheel
+pip install fastapi uvicorn httpx edge-tts
 
 # 4. Clone this repo
 git clone https://github.com/YOUR_USERNAME/videoagent-studio.git
@@ -81,6 +82,15 @@ Example for NVIDIA NIM:
 
 **9. Make something!** Try:
 > *create a 50 second Lagos Nigeria YT 3d animation short*
+
+### 🔧 Termux troubleshooting
+
+| Error | Fix |
+|---|---|
+| `watchfiles` / `uvloop` / `maturin` / "Target triple not supported by rustup" | You installed `uvicorn[standard]` — its optional speed-ups don't build on Android. Use plain `uvicorn` (step 3 above). |
+| `pydantic-core` builds slowly / "cargo" errors | That's normal — it compiles from source on Android. Make sure `pkg install rust build-essential` succeeded first, then retry. It only happens once (~10–20 min on a phone). |
+| `error: externally-managed-environment` | Use `pip install --break-system-packages …` or `pip install --user …` |
+| `imageio-ffmpeg` can't find ffmpeg | Not needed on Termux — `pkg install ffmpeg` is detected automatically. |
 
 ### 💡 Termux tips
 - **Keep Termux alive:** enable *"Acquired wakelock"* from Termux's notification while rendering long videos
