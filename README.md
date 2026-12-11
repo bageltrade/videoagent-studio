@@ -4,6 +4,8 @@
 narration → rendered vertical video with captions & music — inside a beautiful chat UI.
 Connect it to **any OpenAI-compatible API** (NVIDIA NIM, OpenAI, OpenRouter, Ollama, LM Studio…).
 
+🪶 **Pure Python server — NO Rust, NO compilers, NO pydantic.** Runs on a phone (Termux).
+
 ![home](tests/ui_desktop_home.png)
 
 ## ✨ Features
@@ -50,14 +52,12 @@ Connect it to **any OpenAI-compatible API** (NVIDIA NIM, OpenAI, OpenRouter, Oll
 # 1. Update Termux
 pkg update && pkg upgrade -y
 
-# 2. Install core packages (build-essential + rust = compilers for Python packages)
-pkg install -y python git ffmpeg build-essential rust
-pkg install -y python-numpy python-pillow
+# 2. Install core packages (all prebuilt binaries — nothing compiles)
+pkg install -y python git ffmpeg python-numpy python-pillow
 
-# 3. Install Python libraries (NOTE: plain "uvicorn", NOT "uvicorn[standard]"
-#    — the [standard] extras (uvloop/watchfiles) cannot build on Android)
-pip install --upgrade pip setuptools wheel
-pip install fastapi uvicorn httpx edge-tts
+# 3. Install Python libraries (pure Python wheels — NO Rust, NO build tools)
+pip install --upgrade pip
+pip install httpx edge-tts
 
 # 4. Clone this repo
 git clone https://github.com/YOUR_USERNAME/videoagent-studio.git
@@ -67,7 +67,7 @@ cd videoagent-studio
 termux-setup-storage
 
 # 6. Start the server
-python3 -m uvicorn server:app --host 0.0.0.0 --port 8000
+python3 server.py
 ```
 
 **7. Open the app:** on your phone's browser go to → `http://localhost:8000`
@@ -87,15 +87,13 @@ Example for NVIDIA NIM:
 
 | Error | Fix |
 |---|---|
-| `watchfiles` / `uvloop` / `maturin` / "Target triple not supported by rustup" | You installed `uvicorn[standard]` — its optional speed-ups don't build on Android. Use plain `uvicorn` (step 3 above). |
-| `pydantic-core` builds slowly / "cargo" errors | That's normal — it compiles from source on Android. Make sure `pkg install rust build-essential` succeeded first, then retry. It only happens once (~10–20 min on a phone). |
-| `error: externally-managed-environment` | Use `pip install --break-system-packages …` or `pip install --user …` |
-| `imageio-ffmpeg` can't find ffmpeg | Not needed on Termux — `pkg install ffmpeg` is detected automatically. |
+| Any error mentioning `rust`, `cargo`, `maturin`, `pydantic-core`, `watchfiles`, `uvloop` | You followed an OLD version of this guide. This app needs NO compilation — just `pip install httpx edge-tts`. Start from step 3. |
+| `error: externally-managed-environment` | Use `pip install --break-system-packages httpx edge-tts` |
+| `imageio-ffmpeg` / ffmpeg not found | Not needed — `pkg install ffmpeg` is auto-detected |
+| Videos won't play in browser | Make sure you opened `http://localhost:8000` (not the file system) |
 
 ### 💡 Termux tips
 - **Keep Termux alive:** enable *"Acquired wakelock"* from Termux's notification while rendering long videos
-- **ffmpeg** comes from `pkg install ffmpeg` (the app auto-detects it if `imageio-ffmpeg` has no binary for your CPU)
-- `web_screenshot` needs Playwright which is optional/complex on Android — everything else works without it
 - Files land in `video-agent/data/workspaces/<session>/` (or use the ⬇/zip buttons)
 - Stop the server with `Ctrl+C` (or close Termux)
 
@@ -107,9 +105,9 @@ Example for NVIDIA NIM:
 git clone https://github.com/YOUR_USERNAME/videoagent-studio.git
 cd videoagent-studio
 python3 -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install fastapi "uvicorn[standard]" httpx edge-tts pillow numpy imageio-ffmpeg playwright
+pip install httpx edge-tts pillow numpy playwright
 python3 -m playwright install chromium               # optional (web_screenshot tool)
-python3 -m uvicorn server:app --host 0.0.0.0 --port 8000
+python3 server.py
 ```
 
 Open `http://localhost:8000` and connect your model in Settings.
@@ -144,7 +142,7 @@ python3 tests/shots.py     # playwright screenshots of the UI
 ## 📁 Project layout
 
 ```
-server.py            FastAPI app (SSE chat, sessions, media, downloads)
+server.py            pure-stdlib HTTP server (SSE chat, sessions, media, downloads)
 engine/
   agent.py           tool loop · compaction · subagents · text-protocol fallback
   llm.py             OpenAI-compatible client (streaming, tools, thinking)
