@@ -113,9 +113,17 @@ class ToolError(Exception):
     pass
 
 
-_SAFE_NODES = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Num, ast.Constant, ast.Load,
-               ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow,
-               ast.USub, ast.UAdd, ast.Call, ast.Name, ast.Attribute, ast.Tuple, ast.List)
+# NOTE: ast.Num/NameConstant were removed in Python 3.14 — build this tuple with
+# getattr() so the module imports cleanly on every Python (3.10-3.14+). The parser
+# has emitted ast.Constant for all literals since 3.8, so this is purely defensive.
+_SAFE_NODES = tuple(
+    n for n in (
+        ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant, ast.Load,
+        getattr(ast, "Num", None), getattr(ast, "NameConstant", None),
+        ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow,
+        ast.USub, ast.UAdd, ast.Call, ast.Name, ast.Attribute, ast.Tuple, ast.List,
+    ) if n is not None
+)
 
 
 class ToolExecutor:
