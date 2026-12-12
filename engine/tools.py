@@ -37,7 +37,7 @@ TOOL_SCHEMAS = [
          "width": {"type": "integer"}, "height": {"type": "integer"},
          "fps": {"type": "integer"}, "transition_sec": {"type": "number"},
          "caption_style": {"type": "string", "enum": ["bold", "clean", "cinematic"]},
-         "motion": {"type": "string", "enum": ["cinematic", "gentle", "still"]}},
+         "motion": {"type": "string", "enum": ["cinematic", "gentle", "still"], "description": "Default still keeps images completely steady. Use gentle or cinematic zoom/pan only if requested."}},
         ["scene_images", "scene_texts"]),
     _fn("edit_image",
         "Edit an existing image with operations (fix artifacts, crop, adjust, annotate). "
@@ -514,7 +514,7 @@ class ToolExecutor:
                      music: bool = True, captions: bool = True,
                      width: int = 0, height: int = 0, fps: int = 0,
                      transition_sec: float = 0.35, caption_style: str = "bold",
-                     motion: str = "cinematic", **_) -> dict:
+                     motion: str = "still", **_) -> dict:
         from . import videogen
         from .config import low_memory_active
         low = low_memory_active(self.cfg)

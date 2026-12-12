@@ -56,6 +56,22 @@ class StudioUpgradeTests(unittest.TestCase):
         self.assertEqual(r['subtitle_file'],'videos/subtitled.srt')
         with open(os.path.join(self.ws,r['subtitle_file'])) as f: self.assertIn('Hello world',f.read())
         self.assertIn('videos/subtitled.srt',r['files'])
+    def test_default_camera_is_stationary(self):
+        import subprocess
+        import numpy as np
+        from engine.videogen import FFMPEG
+        # Use a detailed image so motion would produce a measurable difference.
+        pattern=np.zeros((240,160,3),dtype=np.uint8)
+        yy,xx=np.indices((240,160)); pattern[:,:,0]=(xx*7+yy*3)%256; pattern[:,:,1]=(xx*2+yy*5)%256
+        Image.fromarray(pattern).save(os.path.join(self.ws,'images','pattern.png'))
+        r=self.ex.execute('render_video',dict(scene_images=['images/pattern.png'],scene_texts=['steady'],width=160,height=240,fps=12,music=False,captions=False,output_name='steady.mp4'))
+        self.assertTrue(r['ok'],r); self.assertEqual(r['motion'],'still')
+        path=os.path.join(self.ws,r['file'])
+        data=subprocess.check_output([FFMPEG,'-v','error','-i',path,'-vf','fps=1','-f','rawvideo','-pix_fmt','rgb24','-'])
+        frames=np.frombuffer(data,dtype=np.uint8).reshape((-1,240,160,3))
+        diff=np.abs(frames[0].astype(np.int16)-frames[1].astype(np.int16)).mean()
+        shifted=np.abs(frames[0][:,1:].astype(np.int16)-frames[1][:,:-1].astype(np.int16)).mean()
+        self.assertLess(diff, shifted * .4, 'static frames differ more than expected from compression')
     def test_invalid_preset(self):
         r=self.ex.execute('render_video',dict(scene_images=['images/0.png'],scene_texts=['hi'],width=160,height=240,motion='fly'))
         self.assertFalse(r['ok'])

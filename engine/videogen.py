@@ -152,7 +152,7 @@ def render(images: list[str], scene_texts: list[str], out_path: str,
            fps: int = 30, transition: float = 0.35, music: bool = True,
            captions: bool = True, workdir: str | None = None,
            threads: int = 2, low_mem: bool = False,
-           caption_style: str = "bold", motion: str = "cinematic") -> dict:
+           caption_style: str = "bold", motion: str = "still") -> dict:
     """Ken Burns + crossfade renderer.
 
     Memory notes (Termux / phones): the old pipeline scaled everything to 2x

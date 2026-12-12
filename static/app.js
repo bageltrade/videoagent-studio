@@ -807,8 +807,8 @@ function init() {
     const topic = $("#briefTopic").value.trim();
     if (!topic) { toast("Add a video topic first", "err"); $("#briefTopic").focus(); return; }
     const secs = $("#briefLength").value, mood = $("#briefMood").value;
-    const style = $("#briefStyle").value, captions = $("#briefCaptions").value;
-    $("#input").value = `Create a ${secs}-second vertical YouTube Short about: ${topic}\n\nMood: ${mood}. Visual style: ${style}. Use consistent recurring characters, a clear hook and distinct visual shots. Research factual claims, write the script, generate images and narration, then render a video with ${captions} captions and cinematic motion. Verify the final video with video_info and report its path and duration. Report the caption timing method and subtitle file.`;
+    const style = $("#briefStyle").value, captions = $("#briefCaptions").value, motion = $("#briefMotion").value;
+    $("#input").value = `Create a ${secs}-second vertical YouTube Short about: ${topic}\n\nMood: ${mood}. Visual style: ${style}. Use consistent recurring characters, a clear hook and distinct visual shots. Research factual claims, write the script, generate images and narration, then render a video with ${captions} captions and ${motion} camera motion. Verify the final video with video_info and report its path and duration. Report the caption timing method and subtitle file.`;
     $("#input").dispatchEvent(new Event("input"));
     briefModal.classList.add("hidden"); $("#input").focus();
   });
