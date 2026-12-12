@@ -794,6 +794,22 @@ function init() {
       applyTheme();
     }));
 
+  // Creative brief: creates an editable prompt; it never sends without approval.
+  const briefModal = $("#briefModal");
+  $("#briefOpen").addEventListener("click", () => { briefModal.classList.remove("hidden"); $("#briefTopic").focus(); });
+  $("#briefClose").addEventListener("click", () => briefModal.classList.add("hidden"));
+  briefModal.addEventListener("click", (e) => { if (e.target === briefModal) briefModal.classList.add("hidden"); });
+  $("#briefUse").addEventListener("click", () => {
+    const topic = $("#briefTopic").value.trim();
+    if (!topic) { toast("Add a video topic first", "err"); $("#briefTopic").focus(); return; }
+    const secs = $("#briefLength").value, mood = $("#briefMood").value;
+    const style = $("#briefStyle").value, captions = $("#briefCaptions").value;
+    $("#input").value = `Create a ${secs}-second vertical YouTube Short about: ${topic}\n\nMood: ${mood}. Visual style: ${style}. Use consistent recurring characters, a clear hook and distinct visual shots. Research factual claims, write the script, generate images and narration, then render a video with ${captions} captions and cinematic motion. Verify the final video with video_info and report its path and duration. Caption timing is estimated.`;
+    $("#input").dispatchEvent(new Event("input"));
+    briefModal.classList.add("hidden"); $("#input").focus();
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !briefModal.classList.contains("hidden")) { briefModal.classList.add("hidden"); $("#briefOpen").focus(); } });
+
   // suggestions
   document.querySelectorAll(".sugg-row").forEach((c) =>
     c.addEventListener("click", () => {

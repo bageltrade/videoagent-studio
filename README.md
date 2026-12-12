@@ -1,6 +1,6 @@
 # 🎬 VideoAgent Studio
 
-**An AI agent that creates 3D-animated YouTube Shorts end-to-end** — script → AI images →
+**An AI agent that creates narrated Shorts from AI-generated still images** — script → AI images →
 narration → rendered vertical video with captions & music — inside a beautiful chat UI.
 Connect it to **any OpenAI-compatible API** (NVIDIA NIM, OpenAI, OpenRouter, Ollama, LM Studio…).
 
@@ -21,15 +21,20 @@ Connect it to **any OpenAI-compatible API** (NVIDIA NIM, OpenAI, OpenRouter, Oll
 - 📱 **Mobile-first layout** — works great in Termux + browser on Android
 - 📥 **Downloads everywhere** — per-file ⬇ buttons + one-click **.zip** of a session
 - 🎛️ **Max tool steps 1–1000** — long autonomous runs
-- 🧼 **Watermark-free images** — provider logos (e.g. "pollinations.ai") auto-detected & removed from every generation
-- 🪶 **Crash-free rendering on phones** — automatic low-memory mode on Termux/Android (2× less RAM, faster renders)
+- 🧼 **Provider-logo detection** — attempts to detect and remove known logos; review output because detection can miss or affect image details
+- 🪶 **Phone-friendly rendering** — automatic low-memory mode on Termux/Android; device stability depends on available memory
+- ✨ **Creative brief** — choose topic, duration, mood, visual style and captions, then edit the prompt before sending
+- 🎥 **Flexible rendering** — cinematic, gentle or still camera motion; bold, clean or cinematic captions
+- 🔎 **Image checks** — detect unreadable files, low resolution, extreme brightness and exact duplicates; not a content or anatomy check
 - 🧠 **Thinking that auto-collapses** — expandable on tap, out of the way when done
 
-## 🛠️ 24 built-in tools
+> Videos use still images with camera motion, not animated characters. Caption timing is estimated from word counts, not aligned to the actual narration. Review results before publishing.
+
+## 🛠️ 25 built-in tools
 
 | | |
 |---|---|
-| **Media** | `generate_image` · `edit_image` · `image_variations` · `generate_speech` · `list_tts_voices` |
+| **Media** | `generate_image` · `inspect_images` · `edit_image` · `image_variations` · `generate_speech` · `list_tts_voices` |
 | **Video** | `render_video` (Ken Burns + crossfades + captions + music) · `video_info` · `trim_video` · `concat_videos` · `extract_audio` · `mix_audio` · `ffmpeg_run` |
 | **Web** | `web_search` · `web_fetch` · `web_screenshot` · `download_url` |
 | **Workspace** | `write_file` · `read_file` · `list_files` · `zip_files` · `run_python` |
@@ -63,7 +68,7 @@ pip install --upgrade pip
 pip install httpx edge-tts
 
 # 4. Clone this repo
-git clone https://github.com/YOUR_USERNAME/videoagent-studio.git
+git clone https://github.com/bageltrade/videoagent-studio.git
 cd videoagent-studio
 
 # 5. (Optional) let it save videos to your phone's storage
@@ -108,7 +113,7 @@ Example for NVIDIA NIM:
 # 💻 Install on desktop (Linux/macOS/Windows)
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/videoagent-studio.git
+git clone https://github.com/bageltrade/videoagent-studio.git
 cd videoagent-studio
 python3 -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install httpx edge-tts pillow numpy playwright

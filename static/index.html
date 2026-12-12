@@ -70,7 +70,8 @@
             </g></svg>
           </div>
           <h1 class="greeting" id="greeting">Evening</h1>
-          <div class="sub-pill">Free plan · <b>3D Shorts engine</b></div>
+          <div class="sub-pill">Creative studio · <b>AI-powered Shorts</b></div>
+          <button class="brief-launch" id="briefOpen">✦ &nbsp; Create a video brief <span>→</span></button>
           <div class="suggestions">
             <button class="sugg-row" data-s="Create a 50-second Zack D. Films style YouTube Short about what would actually happen if you fell into a volcano. Use 4 scenes with a twist ending.">
               <span class="sugg-emoji">🌋</span><span class="sugg-text">What if you fell into a volcano?</span><span class="sugg-tag">50s Short</span>
@@ -235,6 +236,20 @@
       <div class="modal-foot">
         <button class="btn primary wide" id="saveSettings">Done</button>
       </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="briefModal" role="dialog" aria-modal="true" aria-labelledby="briefTitle">
+    <div class="modal brief-modal">
+      <div class="modal-head"><div><span class="brief-eyebrow">VIDEOAGENT STUDIO</span><h2 id="briefTitle">Create your brief</h2></div><button class="icon-btn" id="briefClose" aria-label="Close">✕</button></div>
+      <div class="modal-body brief-body">
+        <p>Give your director a starting point. You can edit the prompt before sending it.</p>
+        <label>What is your video about?<textarea id="briefTopic" rows="3" placeholder="e.g. A surprising fact about Lagos" maxlength="1000"></textarea></label>
+        <div class="brief-grid"><label>Length<select id="briefLength"><option value="30">30 seconds</option><option value="45">45 seconds</option><option value="60">60 seconds</option></select></label><label>Mood<select id="briefMood"><option>Cinematic</option><option>Inspiring</option><option>Mysterious</option><option>Playful</option></select></label></div>
+        <div class="brief-grid"><label>Visual style<select id="briefStyle"><option>3D-style</option><option>Photorealistic</option><option>Illustrated</option></select></label><label>Captions<select id="briefCaptions"><option value="bold">Bold</option><option value="clean">Clean</option><option value="cinematic">Cinematic</option></select></label></div>
+        <p class="brief-note">Creates a still-image video with camera motion, not character animation. Caption timing is estimated.</p>
+      </div>
+      <div class="modal-foot"><button class="btn primary wide" id="briefUse">Add brief to chat</button></div>
     </div>
   </div>
 

@@ -11,7 +11,7 @@ except Exception:
 
 
 def probe_duration(path: str) -> float:
-    p = subprocess.run([FFMPEG, "-i", path, "-f", "null", "-"],
+    p = subprocess.run([FFMPEG, "-i", path],
                        capture_output=True, text=True)
     m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", p.stderr)
     if not m:
@@ -20,32 +20,26 @@ def probe_duration(path: str) -> float:
 
 
 def synth_music(path: str, duration: float) -> str:
-    """Ominous drone + slow heartbeat bed (royalty-free, generated)."""
+    """Generate the background bed in bounded chunks, so long videos do not eat RAM."""
     sr = 44100
-    n = int(sr * duration)
-    t = np.linspace(0, duration, n, endpoint=False)
-    drone = (np.sin(2 * np.pi * 55 * t) * 0.5 + np.sin(2 * np.pi * 55.4 * t) * 0.5 +
-             np.sin(2 * np.pi * 110 * t) * 0.22 + np.sin(2 * np.pi * 82.5 * t) * 0.14)
-    lfo = 0.75 + 0.25 * np.sin(2 * np.pi * t / 9.0)
-    hb = np.zeros_like(t)
-    bl = int(0.35 * sr)
-    tt = np.linspace(0, 0.35, bl)
-    pulse = np.exp(-tt * 9) * np.sin(2 * np.pi * (65 - 22 * tt / 0.35) * tt)
-    for start in np.arange(0, duration - 0.4, 1.4):
-        i = int(start * sr)
-        seg = pulse[:min(bl, n - i)]
-        hb[i:i + len(seg)] += seg
-    sig = 0.26 * drone * lfo + 0.32 * hb
+    n = max(0, int(sr * duration))
     fi, fo = min(int(2 * sr), n // 3), min(int(3 * sr), n // 3)
-    sig[:fi] *= np.linspace(0, 1, fi)
-    sig[-fo:] *= np.linspace(1, 0, fo)
-    sig = np.clip(sig, -0.95, 0.95)
-    stereo = np.stack([sig, sig * 0.95], axis=1)
     with wave.open(path, "wb") as w:
-        w.setnchannels(2)
-        w.setsampwidth(2)
-        w.setframerate(sr)
-        w.writeframes((stereo * 32767).astype("<i2").tobytes())
+        w.setnchannels(2); w.setsampwidth(2); w.setframerate(sr)
+        for start in range(0, n, sr):
+            idx = np.arange(start, min(n, start + sr), dtype=np.float64)
+            t = idx / sr
+            drone = (np.sin(2*np.pi*55*t)*.5 + np.sin(2*np.pi*55.4*t)*.5 +
+                     np.sin(2*np.pi*110*t)*.22 + np.sin(2*np.pi*82.5*t)*.14)
+            pulse_t = np.mod(t, 1.4)
+            pulse = np.where(pulse_t < .35, np.exp(-pulse_t*9) *
+                             np.sin(2*np.pi*(65-22*pulse_t/.35)*pulse_t), 0.)
+            sig = .26 * drone * (.75 + .25*np.sin(2*np.pi*t/9)) + .32*pulse
+            if fi: sig *= np.minimum(1., idx/fi)
+            if fo: sig *= np.minimum(1., np.maximum(0., (n-1-idx)/fo))
+            sig = np.clip(sig,-.95,.95)
+            stereo = np.stack([sig,sig*.95],axis=1)
+            w.writeframes((stereo*32767).astype('<i2').tobytes())
     return path
 
 
@@ -57,7 +51,7 @@ def _ts(x: float) -> str:
 
 
 def write_captions(ass_path: str, scene_texts: list[str], vo_dur: float,
-                   vo_delay: float, W: int, H: int) -> int:
+                   vo_delay: float, W: int, H: int, style: str = "bold") -> int:
     chunks = []
     for t in scene_texts:
         ws = t.split()
@@ -66,17 +60,21 @@ def write_captions(ass_path: str, scene_texts: list[str], vo_dur: float,
     if not chunks:
         return 0
     tot = sum(len(c.split()) for c in chunks)
+    styles = {"bold": (0.061, 5, 2), "clean": (0.047, 3, 1), "cinematic": (0.053, 4, 2)}
+    if style not in styles: raise ValueError("caption_style must be bold, clean or cinematic")
+    size, outline, shadow = styles[style]
     lines = [
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}",
         "WrapStyle: 0", "", "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        f"Style: Cap,DejaVu Sans,{int(W*0.061)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,1,0,0,0,100,100,0,0,1,5,2,2,60,60,{int(H*0.177)},1",
+        f"Style: Cap,DejaVu Sans,{int(W*size)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,1,0,0,0,100,100,0,0,1,{outline},{shadow},2,60,60,{int(H*0.177)},1",
         "", "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
     t0 = vo_delay
     for c in chunks:
         d = len(c.split()) / tot * vo_dur
+        c = c.replace("\\", "\\\\").replace("{", "(").replace("}", ")")
         lines.append(f"Dialogue: 0,{_ts(t0)},{_ts(t0 + d)},Cap,,0,0,0,,{c}")
         t0 += d
     with open(ass_path, "w") as f:
@@ -100,7 +98,8 @@ def render(images: list[str], scene_texts: list[str], out_path: str,
            narration: str | None = None, width: int = 1080, height: int = 1920,
            fps: int = 30, transition: float = 0.35, music: bool = True,
            captions: bool = True, workdir: str | None = None,
-           threads: int = 2, low_mem: bool = False) -> dict:
+           threads: int = 2, low_mem: bool = False,
+           caption_style: str = "bold", motion: str = "cinematic") -> dict:
     """Ken Burns + crossfade renderer.
 
     Memory notes (Termux / phones): the old pipeline scaled everything to 2x
@@ -112,6 +111,12 @@ def render(images: list[str], scene_texts: list[str], out_path: str,
     """
     if not images:
         raise ValueError("render: no images provided")
+    if not (160 <= width <= 1920 and 240 <= height <= 1920 and width % 2 == 0 and height % 2 == 0):
+        raise ValueError("resolution must be even, width 160–1920 and height 240–1920")
+    if not 6 <= fps <= 60: raise ValueError("fps must be 6–60")
+    if not 0.05 <= float(transition) <= 1.0: raise ValueError("transition_sec must be between 0.05 and 1.0")
+    if motion not in ("cinematic", "gentle", "still"): raise ValueError("motion must be cinematic, gentle or still")
+    if caption_style not in ("bold", "clean", "cinematic"): raise ValueError("invalid caption style")
     workdir = workdir or os.path.dirname(os.path.abspath(out_path))
     os.makedirs(workdir, exist_ok=True)
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
@@ -119,7 +124,7 @@ def render(images: list[str], scene_texts: list[str], out_path: str,
     threads = max(1, int(threads or 2))
     preset_seg = "ultrafast" if low_mem else "veryfast"
     preset_out = "ultrafast" if low_mem else "veryfast"
-    zoom = 1.08 if low_mem else 1.12
+    zoom = (1.08 if low_mem else 1.12) if motion == "cinematic" else (1.04 if motion == "gentle" else 1.0)
     # compose canvas: tiny headroom above output so zoom-in stays sharp
     cw = width if low_mem else int(width * 1.12)
     ch = height if low_mem else int(height * 1.12)
@@ -147,14 +152,17 @@ def render(images: list[str], scene_texts: list[str], out_path: str,
     cap_chunks = 0
     if captions and scene_texts:
         if narration:
-            cap_chunks = write_captions(ass_path, scene_texts, vo_dur, vo_delay, width, height)
+            cap_chunks = write_captions(ass_path, scene_texts, vo_dur, vo_delay, width, height, caption_style)
         else:
-            cap_chunks = write_captions(ass_path, scene_texts, durs[0] * n, 0.2, width, height)
+            cap_chunks = write_captions(ass_path, scene_texts, max(0.1, L - 0.4), 0.2, width, height, caption_style)
 
     # ---- segments: blur bg at half res (cheap), compose at canvas res ----
     segs = []
     for i, (img, F) in enumerate(zip(images, frames)):
         z = f"1.0+{zoom-1:.3f}*on/{F}" if i % 2 == 0 else f"{zoom:.2f}-{zoom-1:.3f}*on/{F}"
+        # Alternate left-to-right and right-to-left framing while zooming.
+        x = (f"(iw-iw/zoom)*{'on' if i % 2 == 0 else f'({F}-on)'}/{F}"
+             if motion == "cinematic" else "iw/2-(iw/zoom/2)")
         fc = (
             "[0:v]split=2[bg][fg];"
             f"[bg]scale={max(2, cw//2)}:{max(2, ch//2)}:force_original_aspect_ratio=increase"
@@ -162,7 +170,7 @@ def render(images: list[str], scene_texts: list[str], out_path: str,
             f"boxblur=12:2,scale={cw}:{ch}:flags=bilinear[bgb];"
             f"[fg]scale={cw}:{ch}:force_original_aspect_ratio=decrease:flags=bicubic[fgs];"
             "[bgb][fgs]overlay=(W-w)/2:(H-h)/2:shortest=1:format=auto[comp];"
-            f"[comp]zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+            f"[comp]zoompan=z='{z}':x='{x}':y='ih/2-(ih/zoom/2)'"
             f":d={F}:s={width}x{height}:fps={fps},setsar=1,format=yuv420p[v]"
         )
         seg = os.path.join(workdir, f"seg{i}.mp4")
@@ -238,4 +246,6 @@ def render(images: list[str], scene_texts: list[str], out_path: str,
             pass
     return {"file": out_path, "duration_sec": round(L, 2), "scenes": n,
             "resolution": f"{width}x{height}", "captions": cap_chunks,
-            "low_memory": low_mem}
+            "low_memory": low_mem, "caption_style": caption_style, "motion": motion,
+            "caption_timing": "estimated from word counts" if cap_chunks else "none",
+            "narration_included": bool(narration), "music_included": bool(music)}

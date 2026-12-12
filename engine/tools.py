@@ -19,6 +19,8 @@ TOOL_SCHEMAS = [
         {"prompt": {"type": "string", "description": "Detailed description. For video scenes include: '3D animated movie render, Pixar-quality cartoon style, cinematic dramatic lighting, rich saturated colors, no text, no watermark, vertical 9:16 composition' and keep character descriptions identical across scenes."},
          "filename": {"type": "string"}, "width": {"type": "integer"}, "height": {"type": "integer"}},
         ["prompt"]),
+    _fn("inspect_images", "Check images for dimensions, obvious exposure problems and exact duplicates before rendering. Heuristic only: cannot assess anatomy, watermark, or visual subject matter.",
+        {"paths": {"type": "array", "items": {"type": "string"}, "description": "Workspace-relative image paths, up to 30"}}, ["paths"]),
     _fn("generate_speech",
         "Convert text to narration speech (TTS, mp3). Returns file path.",
         {"text": {"type": "string"}, "filename": {"type": "string"},
@@ -26,14 +28,16 @@ TOOL_SCHEMAS = [
          "rate": {"type": "string", "description": "e.g. '+10%'"}},
         ["text"]),
     _fn("render_video",
-        "Render a vertical video from scene images: Ken Burns motion, crossfades, word-timed "
+        "Render a vertical video from scene images: Ken Burns motion, crossfades, estimated-timing "
         "captions, narration and background music. Returns mp4 path + metadata.",
         {"scene_images": {"type": "array", "items": {"type": "string"}},
          "scene_texts": {"type": "array", "items": {"type": "string"}},
          "narration_audio": {"type": "string"}, "output_name": {"type": "string"},
          "music": {"type": "boolean"}, "captions": {"type": "boolean"},
          "width": {"type": "integer"}, "height": {"type": "integer"},
-         "fps": {"type": "integer"}, "transition_sec": {"type": "number"}},
+         "fps": {"type": "integer"}, "transition_sec": {"type": "number"},
+         "caption_style": {"type": "string", "enum": ["bold", "clean", "cinematic"]},
+         "motion": {"type": "string", "enum": ["cinematic", "gentle", "still"]}},
         ["scene_images", "scene_texts"]),
     _fn("edit_image",
         "Edit an existing image with operations (fix artifacts, crop, adjust, annotate). "
@@ -160,6 +164,36 @@ class ToolExecutor:
         r = subprocess.run([exe, *args],
                            capture_output=True, text=True, timeout=timeout)
         return r
+
+    def inspect_images(self, paths: list[str], **_) -> dict:
+        import hashlib
+        from PIL import Image, ImageStat
+        if not isinstance(paths, list) or not 1 <= len(paths) <= 30:
+            raise ToolError("Provide 1 to 30 image paths")
+        results, hashes = [], {}
+        for path in paths:
+            p = self._resolve(path)
+            entry = {"path": path, "warnings": []}
+            try:
+                hasher = hashlib.sha256()
+                with open(p, 'rb') as f:
+                    for chunk in iter(lambda: f.read(1024 * 1024), b''):
+                        hasher.update(chunk)
+                digest = hasher.hexdigest()
+                with Image.open(p) as im:
+                    entry.update(width=im.width, height=im.height, format=im.format)
+                    sample = im.convert('L').resize((64, 64))
+                    brightness = ImageStat.Stat(sample).mean[0]
+                entry['mean_brightness'] = round(brightness, 1)
+                if min(entry['width'], entry['height']) < 256: entry['warnings'].append('low resolution')
+                if brightness < 20: entry['warnings'].append('very dark')
+                if brightness > 245: entry['warnings'].append('very bright')
+                if digest in hashes: entry['warnings'].append('exact duplicate of ' + hashes[digest])
+                else: hashes[digest] = path
+            except (OSError, ValueError) as exc:
+                entry['error'] = str(exc)
+            results.append(entry)
+        return {"images": results, "note": "Basic technical heuristics only; not an assessment of image content or anatomy."}
 
     # ================= media: images =================
     def _gen_image_pollinations(self, prompt: str, w: int, h: int) -> bytes:
@@ -453,7 +487,8 @@ class ToolExecutor:
                      narration_audio: str = "", output_name: str = "short.mp4",
                      music: bool = True, captions: bool = True,
                      width: int = 0, height: int = 0, fps: int = 0,
-                     transition_sec: float = 0.35, **_) -> dict:
+                     transition_sec: float = 0.35, caption_style: str = "bold",
+                     motion: str = "cinematic", **_) -> dict:
         from . import videogen
         from .config import low_memory_active
         low = low_memory_active(self.cfg)
@@ -469,14 +504,17 @@ class ToolExecutor:
         if not os.path.splitext(output_name)[1]:
             output_name += ".mp4"
         out = self._resolve(os.path.join("videos", output_name))
-        meta = videogen.render(
-            images=imgs, scene_texts=list(scene_texts), out_path=out, narration=narr,
-            width=width or int(self.cfg.get("video_width", 1080)),
-            height=height or int(self.cfg.get("video_height", 1920)),
-            fps=int(fps) or (24 if low else 30), transition=transition_sec,
-            music=music, captions=captions,
-            workdir=self._resolve("_render"), threads=(1 if low else 2),
-            low_mem=low)
+        import tempfile
+        os.makedirs(self._resolve("_render"), exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="job_", dir=self._resolve("_render")) as jobdir:
+            meta = videogen.render(
+                images=imgs, scene_texts=list(scene_texts), out_path=out, narration=narr,
+                width=width or int(self.cfg.get("video_width", 1080)),
+                height=height or int(self.cfg.get("video_height", 1920)),
+                fps=int(fps) or (24 if low else 30), transition=transition_sec,
+                music=music, captions=captions,
+                workdir=jobdir, threads=(1 if low else 2),
+                low_mem=low, caption_style=caption_style, motion=motion)
         meta["file"] = self._rel(out)
         return meta
 
@@ -484,7 +522,7 @@ class ToolExecutor:
         p = self._resolve(path)
         if not os.path.exists(p):
             raise ToolError(f"not found: {path}")
-        r = self._ff("-i", p, "-f", "null", "-")
+        r = self._ff("-i", p)  # metadata only; do not decode the entire video
         s = r.stderr
         dm = re.search(r"Duration: (\d+):(\d+):([\d.]+)", s)
         dur = (int(dm.group(1)) * 3600 + int(dm.group(2)) * 60 + float(dm.group(3))) if dm else 0

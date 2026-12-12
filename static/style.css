@@ -589,3 +589,17 @@ button { font-family: var(--sans); cursor: pointer; }
   .suggestions { gap: 7px; }
   .sugg-row { padding: 10px 12px; font-size: 13px; }
 }
+
+/* Creative brief: intentionally retains the existing mobile-first visual language. */
+.brief-launch { display:flex; align-items:center; gap:12px; width:min(100%,430px); margin:16px auto 4px; padding:13px 16px; border:1px solid var(--border); border-radius:14px; background:var(--card); color:var(--text); font-size:13px; font-weight:600; box-shadow:0 4px 18px rgba(40,37,28,.05); text-align:left; }
+.brief-launch span { margin-left:auto; color:var(--accent); font-size:18px; }
+.brief-modal { width:min(94vw,520px); }
+.brief-eyebrow { font-size:10px; font-weight:700; letter-spacing:.13em; color:var(--accent); }
+.brief-body { display:grid; gap:15px; }
+.brief-body p { color:var(--text-2); line-height:1.5; font-size:13px; }
+.brief-body label { display:grid; gap:7px; font-size:12px; font-weight:600; color:var(--text-2); }
+.brief-body textarea,.brief-body select { width:100%; min-width:0; padding:11px; border:1px solid var(--border-2); border-radius:10px; background:var(--card-soft); color:var(--text); font:inherit; font-size:14px; }
+.brief-body textarea { resize:vertical; }
+.brief-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.brief-body .brief-note { font-size:11px; }
+@media(max-height:700px) { .brief-launch { margin:8px auto 2px; padding:9px 12px; } }
