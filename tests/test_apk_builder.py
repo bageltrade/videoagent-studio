@@ -27,6 +27,23 @@ class ApkTests(unittest.TestCase):
   os.symlink('/tmp',os.path.join(self.project,'assets'))
   with self.assertRaisesRegex(apk_builder.ApkBuildError,'Symlinks'):
    apk_builder._files_beneath(self.project,'assets')
+ def test_runtime_preflight_rejects_missing_custom_view_and_manifest_class(self):
+  import xml.etree.ElementTree as ET
+  fake_jar=os.path.join(self.root,'android.jar')
+  with zipfile.ZipFile(fake_jar,'w') as z:z.writestr('android/widget/Button.class',b'')
+  cls=os.path.join(self.root,'compiled');os.makedirs(os.path.join(cls,'com','example','apktest'))
+  with open(os.path.join(cls,'com','example','apktest','MainActivity.class'),'wb') as f:f.write(b'')
+  layouts=os.path.join(self.project,'res','layout');os.makedirs(layouts)
+  main=os.path.join(layouts,'main.xml')
+  with open(main,'w') as f:f.write('<LinearLayout><com.google.android.material.floatingactionbutton.FloatingActionButton/></LinearLayout>')
+  root=ET.fromstring(MANIFEST)
+  with self.assertRaisesRegex(apk_builder.ApkBuildError,'Missing runtime classes.*FloatingActionButton'):
+   apk_builder._runtime_class_preflight(self.project,cls,fake_jar,[],root)
+  with open(main,'w') as f:f.write('<LinearLayout><Button/></LinearLayout>')
+  self.assertEqual(apk_builder._runtime_class_preflight(self.project,cls,fake_jar,[],root)['status'],'passed')
+  bad=ET.fromstring(MANIFEST.replace('.MainActivity','.MissingActivity'))
+  with self.assertRaisesRegex(apk_builder.ApkBuildError,'MissingActivity'):
+   apk_builder._runtime_class_preflight(self.project,cls,fake_jar,[],bad)
  def test_icon_generation_and_protect_existing(self):
   from engine.apk_icons import create_launcher_icons
   source=os.path.join(self.root,'logo.png');Image.new('RGBA',(400,300),(255,40,30,255)).save(source)

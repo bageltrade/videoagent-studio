@@ -83,6 +83,51 @@ def _signing_key(package, private_dir, tools):
     return store,pw
 
 
+def _runtime_class_preflight(project, classes_dir, android_jar, libraries, manifest_root):
+    """Catch missing manifest and custom-layout classes that aapt2 does not resolve.
+
+    Existence checks do not verify constructors, inheritance, transitive dependencies,
+    themes or actual runtime behavior; device testing is still essential.
+    """
+    available=set()
+    for source in (android_jar, *libraries):
+        with zipfile.ZipFile(source) as z:
+            available.update(n[:-6].replace('/','.') for n in z.namelist() if n.endswith('.class'))
+    for f in _files_beneath(classes_dir,'','.class'):
+        available.add(os.path.relpath(f,classes_dir)[:-6].replace(os.sep,'.'))
+    package=manifest_root.get('package','')
+    def resolve(name):
+        if name.startswith('.'): return package+name
+        if '.' not in name: return package+'.'+name
+        return name
+    missing=[]
+    app=manifest_root.find('application')
+    if app is not None:
+        app_class=app.get(ANDROID+'name')
+        if app_class and resolve(app_class) not in available:
+            missing.append('application '+app_class)
+        for tag in ('activity','service','receiver','provider'):
+            for component in app.findall(tag):
+                name=component.get(ANDROID+'name')
+                if name and resolve(name) not in available: missing.append(f'{tag} {name}')
+    for f in _files_beneath(project,'res','.xml'):
+        if not os.path.basename(os.path.dirname(f)).startswith('layout'): continue
+        try: layout=ET.parse(f).getroot()
+        except (ET.ParseError,OSError) as exc: raise ApkBuildError('Invalid layout XML '+os.path.relpath(f,project)+': '+str(exc)) from exc
+        for el in layout.iter():
+            tag=el.tag.split('}',1)[-1]
+            name=None
+            if '.' in tag: name=tag
+            elif tag=='view': name=el.get('class') or el.get(ANDROID+'class')
+            elif tag=='fragment': name=el.get('class') or el.get(ANDROID+'name')
+            if name and resolve(name) not in available:
+                missing.append('layout '+os.path.relpath(f,project)+': '+name)
+    if missing:
+        details='; '.join(missing[:12])
+        raise ApkBuildError('Missing runtime classes (the APK would likely crash on startup): '+details+
+             '. Create the missing class or replace third-party views with Android framework widgets. JAR-only support does not merge AndroidX/AAR resources; compiling/signing alone does not prove an app works.')
+    return {'status':'passed','note':'Class existence only; not a runtime or device test.'}
+
 def inspect(path):
     """Verify signature and report manifest metadata; this is not a safety scan."""
     aapt=shutil.which('aapt2'); signer=shutil.which('apksigner')
@@ -153,6 +198,7 @@ def build(project, output, private_dir, min_sdk=23, target_sdk=35):
         _run(cmd)
         classes=_files_beneath(temp,'classes','.class')
         if not classes: raise ApkBuildError('Java compiler produced no classes')
+        preflight=_runtime_class_preflight(project,os.path.join(temp,'classes'),jar,libs,root)
         _run([tools['d8'],'--min-api',str(min_sdk),'--lib',jar,'--output',os.path.join(temp,'dex'),*classes,*libs])
         dex=glob.glob(os.path.join(temp,'dex','classes*.dex'))
         if not dex: raise ApkBuildError('d8 produced no DEX files')
@@ -176,5 +222,5 @@ def build(project, output, private_dir, min_sdk=23, target_sdk=35):
             if os.path.exists(tmpout): os.remove(tmpout)
         cert=re.search(r'Signer #1 certificate SHA-256 digest:\s*(\S+)',report)
     return {'file':output,'package':package,'bytes':os.path.getsize(output),'min_sdk':min_sdk,'target_sdk':target_sdk,
-            'signatures':schemes,'certificate_sha256':cert.group(1) if cert else None,'zipaligned':bool(tools['zipalign']), 'libraries':len(libs),
+            'signatures':schemes,'certificate_sha256':cert.group(1) if cert else None,'zipaligned':bool(tools['zipalign']), 'libraries':len(libs), 'runtime_class_check':preflight,
             'signing_note':'Locally self-signed with a persistent per-package key; back up the private key securely for updates.'}
