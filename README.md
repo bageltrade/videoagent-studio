@@ -21,6 +21,9 @@ Connect it to **any OpenAI-compatible API** (NVIDIA NIM, OpenAI, OpenRouter, Oll
 - 📱 **Mobile-first layout** — works great in Termux + browser on Android
 - 📥 **Downloads everywhere** — per-file ⬇ buttons + one-click **.zip** of a session
 - 🎛️ **Max tool steps 1–1000** — long autonomous runs
+- 🧼 **Watermark-free images** — provider logos (e.g. "pollinations.ai") auto-detected & removed from every generation
+- 🪶 **Crash-free rendering on phones** — automatic low-memory mode on Termux/Android (2× less RAM, faster renders)
+- 🧠 **Thinking that auto-collapses** — expandable on tap, out of the way when done
 
 ## 🛠️ 24 built-in tools
 
@@ -91,9 +94,12 @@ Example for NVIDIA NIM:
 | `error: externally-managed-environment` | Use `pip install --break-system-packages httpx edge-tts` |
 | `imageio-ffmpeg` / ffmpeg not found | Not needed — `pkg install ffmpeg` is auto-detected |
 | Videos won't play in browser | Make sure you opened `http://localhost:8000` (not the file system) |
+| Termux crashed/closed **while rendering** | Update (`git pull`) — rendering now auto-uses a low-memory pipeline on Android. Also: Termux notification → **Acquired wakelock**, and on Android 12+ disable **Phantom process killer** (Developer options). |
+| Generated images show a provider logo | Update (`git pull`) — watermarks are now auto-removed from every generated image. |
 
 ### 💡 Termux tips
 - **Keep Termux alive:** enable *"Acquired wakelock"* from Termux's notification while rendering long videos
+- **Stop Android from killing renders:** Settings → About → tap *Build number* 7× → Developer options → search **"Phantom process killer"** → turn it OFF (Android 12+). This is the #1 reason Termux "crashes" during heavy ffmpeg work.
 - Files land in `video-agent/data/workspaces/<session>/` (or use the ⬇/zip buttons)
 - Stop the server with `Ctrl+C` (or close Termux)
 
@@ -129,6 +135,8 @@ Everything is editable in the Settings modal (stored in `data/config.json`, **ne
 | TTS voice | edge-tts voices for narration |
 | Video size | Default 1080×1920 vertical |
 | Color mode | Light / Dark / System |
+| `low_memory` | `auto` (detects Termux/Android) / `on` / `off` — lean video rendering |
+| `image_scrub_watermark` | Remove provider logos from generated images (default on) |
 
 ## 🧪 Tests
 

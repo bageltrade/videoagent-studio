@@ -274,16 +274,26 @@ function newAssistantCard() {
     setThinking(text, streaming = true) {
       if (!state.config.thinking_display) return;
       if (!thinkEl) {
+        document.querySelectorAll("details.thinking[open]").forEach((d) => {
+          d.removeAttribute("open");
+          d.classList.remove("streaming");
+        });
         thinkEl = document.createElement("details");
         thinkEl.className = "thinking" + (streaming ? " streaming" : "");
         thinkEl.innerHTML = `<summary><div class="shimmer"></div><span class="t-label">Thinking</span></summary>
           <div class="think-body"></div>`;
         thinkWrap.appendChild(thinkEl);
-        thinkEl.open = true;
+        thinkEl.open = streaming;   // history entries load collapsed
       }
       thinkRaw += text;
       thinkEl.querySelector(".think-body").textContent = thinkRaw;
       scrollChat();
+    },
+    collapseThinking() {
+      if (thinkEl) {
+        thinkEl.removeAttribute("open");
+        thinkEl.classList.remove("streaming");
+      }
     },
     appendContent(text) { rawContent += text; rerender(); },
     addTool(name, args, id) {
@@ -441,8 +451,9 @@ function handleEvent(card, ev) {
   switch (ev.type) {
     case "status": card.setStatus(ev.message || "Working…"); break;
     case "thinking": card.setThinking(ev.delta, true); break;
-    case "content": card.setStatus("Writing…"); card.appendContent(ev.delta); break;
+    case "content": card.collapseThinking(); card.setStatus("Writing…"); card.appendContent(ev.delta); break;
     case "tool_start":
+      card.collapseThinking();
       card.setStatus(`Running ${ev.name}…`);
       card._tool = card.addTool(ev.name, ev.args, ev.id);
       break;
@@ -465,7 +476,7 @@ function handleEvent(card, ev) {
       toast(`Context compacted — ${ev.replaced} messages summarized`, "ok");
       state.ctxTokens = Math.round(state.ctxTokens * 0.35);
       break;
-    case "done": card._elapsed = ev.elapsed; card.finalize(ev.elapsed); break;
+    case "done": card.collapseThinking(); card._elapsed = ev.elapsed; card.finalize(ev.elapsed); break;
     case "error": card.error(ev.message); toast(ev.message, "err"); break;
   }
 }

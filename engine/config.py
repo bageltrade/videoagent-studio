@@ -26,6 +26,8 @@ DEFAULTS = {
     "display_name": "Vicky",
     "theme": "light",
     "max_steps": 100,
+    "low_memory": "auto",               # auto | on | off — lean rendering for phones/Termux
+    "image_scrub_watermark": True,      # remove provider logos from generated images
 }
 
 
@@ -63,3 +65,24 @@ def save(patch: dict) -> dict:
         with open(CONFIG_PATH, "w") as f:
             json.dump(cfg, f, indent=2)
     return cfg
+
+
+def low_memory_active(cfg: dict | None = None) -> bool:
+    """True when rendering should use the memory-lean path.
+
+    "auto" detects Termux/Android (where heavy ffmpeg pipelines get OOM-killed);
+    "on"/"off" force it. Also used on machines with <= 2 CPUs.
+    """
+    v = (cfg or load()).get("low_memory", "auto")
+    if v in (True, 1, "on", "true", "True"):
+        return True
+    if v in (False, 0, "off", "false", "False"):
+        return False
+    if "com.termux" in os.environ.get("PREFIX", ""):
+        return True
+    if os.environ.get("ANDROID_ROOT"):
+        return True
+    try:
+        return (os.cpu_count() or 8) <= 2
+    except Exception:
+        return False

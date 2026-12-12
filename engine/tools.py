@@ -109,6 +109,10 @@ TOOL_SCHEMAS = [
 ]
 
 
+_LOGO_TPL = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                         "assets", "poll_logo.png")
+
+
 class ToolError(Exception):
     pass
 
@@ -205,6 +209,120 @@ class ToolExecutor:
         img.raise_for_status()
         return img.content
 
+    @staticmethod
+    def _scrub_pil(im):
+        """Detect + inpaint the pollinations.ai corner watermark. Returns (im, removed)."""
+        try:
+            import numpy as np
+            from PIL import Image, ImageDraw, ImageFilter
+        except Exception:
+            return im, False
+        if not os.path.exists(_LOGO_TPL):
+            return im, False
+        im = im.convert("RGB")
+        W, H = im.size
+        gray = im.convert("L")
+        tpl = Image.open(_LOGO_TPL).convert("L")
+        tW, tH = tpl.size
+        if tW < 5 or tH < 5:
+            return im, False
+        ga = np.asarray(gray, dtype=np.float32)
+
+        def _edges(a):
+            gx = np.abs(np.diff(a, axis=1, prepend=a[:, :1]))
+            gy = np.abs(np.diff(a, axis=0, prepend=a[:1, :]))
+            return gx + gy
+
+        # the logo flips ink color with the background (dark on light, white on
+        # dark), so match three ways: gray, inverted gray, edge magnitude
+        ga_inv = 255.0 - ga
+        ga_edge = _edges(ga)
+        best_score, best_box = -1.0, None
+        for scale in (0.85, 1.0, 1.15):
+            tw = int(W * 0.268 * scale)          # logo ≈ 26.8% of width (calibrated)
+            th = max(8, int(tH * tw / tW))
+            if tw < 12 or tw > W * 0.6 or th > H * 0.15:
+                continue
+            ts_raw = np.asarray(tpl.resize((tw, th)), dtype=np.float32)
+            variants = (ts_raw, 255.0 - ts_raw, _edges(ts_raw))
+            search = (ga, ga_inv, ga_edge)
+            for ts, gs in zip(variants, search):
+                ts_n = ts - ts.mean()
+                ts_norm = float(np.sqrt((ts_n * ts_n).sum()))
+                if ts_norm < 1e-6:
+                    continue
+                y0 = max(0, int(H * 0.90) - th)
+                x0 = max(0, int(W * 0.45) - tw)
+                for yy in range(y0, H - th, 3):
+                    for xx in range(x0, W - tw, 3):
+                        win = gs[yy:yy + th, xx:xx + tw]
+                        wn = win - win.mean()
+                        denom = float(np.sqrt((wn * wn).sum())) * ts_norm
+                        if denom < 1e-6:
+                            continue
+                        score = float((wn * ts_n).sum() / denom)
+                        if score > best_score:
+                            best_score, best_box = score, (xx, yy, tw, th)
+        thr = 0.32 if best_box is not None and best_box[2] == 0 else 0.42
+        if best_score < 0.42 or best_box is None:
+            return im, False
+        bx, by, bw, bh = best_box
+        pad = 12  # cover the logo's white outline glow so no edge fragments survive
+        bx0, by0 = max(0, bx - pad), max(0, by - pad)
+        # extend toward the image edges: the logo hugs the corner and its outline
+        # glow + descenders can reach past a tight box
+        bx1, by1 = min(W, bx + bw + 14), min(H, by + bh + 14)
+        # if the match sits in the corner margin, smooth all the way to the edges
+        if bx + bw > W - 25:
+            bx1 = W
+        if by + bh > H - 25:
+            by1 = H
+        # inpaint: bilinear 2D interpolation from clean borders + feathered blend
+        # (pure horizontal interpolation leaves seams across soft shadows)
+        xl, xr = max(0, bx0 - 2), min(W - 1, bx1 + 2)
+        yt, yb = max(0, by0 - 2), min(H - 1, by1 + 2)
+        bh_px, bw_px = by1 - by0, bx1 - bx0
+        Lcol = np.asarray(im.crop((xl, by0, xl + 1, by1)), dtype=np.float32)
+        Rcol = np.asarray(im.crop((xr, by0, xr + 1, by1)), dtype=np.float32)
+        xs = np.linspace(0.0, 1.0, bw_px).reshape(1, -1, 1)
+        patch_h = Lcol * (1.0 - xs) + Rcol * xs
+        Trow = np.asarray(im.crop((bx0, yt, bx1, yt + 1)), dtype=np.float32)
+        Brow = np.asarray(im.crop((bx0, yb, bx1, yb + 1)), dtype=np.float32)
+        ys = np.linspace(0.0, 1.0, bh_px).reshape(-1, 1, 1)
+        patch_v = Trow * (1.0 - ys) + Brow * ys
+        patch = (patch_h + patch_v) * 0.5
+        pim = Image.fromarray(np.clip(patch, 0, 255).astype("uint8"), "RGB")
+        pim = pim.filter(ImageFilter.GaussianBlur(1.8))
+        # feathered mask so the patch border never shows as a rectangle
+        # feather ring lives OUTSIDE the logo box (in the pad zone) so the
+        # mask can never fade over surviving logo pixels
+        mask = Image.new("L", (bw_px, bh_px), 0)
+        mdraw = ImageDraw.Draw(mask)
+        lx0, ly0 = bx - bx0 - 7, by - by0 - 7
+        lx1, ly1 = bx - bx0 + bw + 7, by - by0 + bh + 7
+        mdraw.rectangle([max(0, lx0), max(0, ly0),
+                         min(bw_px - 1, lx1), min(bh_px - 1, ly1)], fill=255)
+        mask = mask.filter(ImageFilter.GaussianBlur(2.5))
+        region = im.crop((bx0, by0, bx1, by1))
+        im.paste(Image.composite(pim, region, mask), (bx0, by0))
+        return im, True
+
+    def _scrub_watermark(self, data: bytes) -> bytes:
+        if not self.cfg.get("image_scrub_watermark", True):
+            return data
+        try:
+            from PIL import Image
+            im = Image.open(io.BytesIO(data))
+            im.load()
+            im2, removed = self._scrub_pil(im)
+            if not removed:
+                return data
+            buf = io.BytesIO()
+            im2.save(buf, "PNG")
+            return buf.getvalue()
+        except Exception:
+            return data
+
     def generate_image(self, prompt: str, filename: str = "", width: int = 1080,
                        height: int = 1920, **_) -> dict:
         if not filename:
@@ -227,6 +345,7 @@ class ToolExecutor:
                 errs.append(f"openai: {e}")
         if data is None:
             raise ToolError("all image providers failed: " + " | ".join(errs))
+        data = self._scrub_watermark(data)
         with open(out, "wb") as f:
             f.write(data)
         return {"file": self._rel(out), "bytes": len(data), "size": f"{width}x{height}"}
@@ -333,9 +452,11 @@ class ToolExecutor:
     def render_video(self, scene_images: list[str], scene_texts: list[str],
                      narration_audio: str = "", output_name: str = "short.mp4",
                      music: bool = True, captions: bool = True,
-                     width: int = 0, height: int = 0, fps: int = 30,
+                     width: int = 0, height: int = 0, fps: int = 0,
                      transition_sec: float = 0.35, **_) -> dict:
         from . import videogen
+        from .config import low_memory_active
+        low = low_memory_active(self.cfg)
         imgs = [self._resolve(p) for p in scene_images]
         for p in imgs:
             if not os.path.exists(p):
@@ -352,8 +473,10 @@ class ToolExecutor:
             images=imgs, scene_texts=list(scene_texts), out_path=out, narration=narr,
             width=width or int(self.cfg.get("video_width", 1080)),
             height=height or int(self.cfg.get("video_height", 1920)),
-            fps=fps, transition=transition_sec, music=music, captions=captions,
-            workdir=self._resolve("_render"))
+            fps=int(fps) or (24 if low else 30), transition=transition_sec,
+            music=music, captions=captions,
+            workdir=self._resolve("_render"), threads=(1 if low else 2),
+            low_mem=low)
         meta["file"] = self._rel(out)
         return meta
 

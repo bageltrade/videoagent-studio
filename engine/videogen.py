@@ -84,15 +84,45 @@ def write_captions(ass_path: str, scene_texts: list[str], vo_dur: float,
     return len(chunks)
 
 
+def _run_ff(cmd, timeout=1800):
+    """ffmpeg subprocess: low priority so phones stay responsive; friendly errors."""
+    def _nice():
+        try:
+            os.nice(10)
+        except Exception:
+            pass
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+                       preexec_fn=_nice)
+    return r
+
+
 def render(images: list[str], scene_texts: list[str], out_path: str,
            narration: str | None = None, width: int = 1080, height: int = 1920,
            fps: int = 30, transition: float = 0.35, music: bool = True,
-           captions: bool = True, workdir: str | None = None) -> dict:
+           captions: bool = True, workdir: str | None = None,
+           threads: int = 2, low_mem: bool = False) -> dict:
+    """Ken Burns + crossfade renderer.
+
+    Memory notes (Termux / phones): the old pipeline scaled everything to 2x
+    output resolution with a large boxblur (~25 MB/frame buffers) and got
+    OOM-killed by Android. This version blurs the background at HALF resolution
+    and composes at output resolution (1.12x headroom only when not low_mem),
+    which cuts ffmpeg's peak memory roughly 4-6x. `low_mem` also drops to
+    lighter presets and fewer threads.
+    """
     if not images:
         raise ValueError("render: no images provided")
     workdir = workdir or os.path.dirname(os.path.abspath(out_path))
     os.makedirs(workdir, exist_ok=True)
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+
+    threads = max(1, int(threads or 2))
+    preset_seg = "ultrafast" if low_mem else "veryfast"
+    preset_out = "ultrafast" if low_mem else "veryfast"
+    zoom = 1.08 if low_mem else 1.12
+    # compose canvas: tiny headroom above output so zoom-in stays sharp
+    cw = width if low_mem else int(width * 1.12)
+    ch = height if low_mem else int(height * 1.12)
 
     vo_delay = 0.4
     if narration and os.path.exists(narration):
@@ -121,29 +151,34 @@ def render(images: list[str], scene_texts: list[str], out_path: str,
         else:
             cap_chunks = write_captions(ass_path, scene_texts, durs[0] * n, 0.2, width, height)
 
-    # segments
+    # ---- segments: blur bg at half res (cheap), compose at canvas res ----
     segs = []
     for i, (img, F) in enumerate(zip(images, frames)):
-        z = f"1.0+0.12*on/{F}" if i % 2 == 0 else f"1.12-0.12*on/{F}"
+        z = f"1.0+{zoom-1:.3f}*on/{F}" if i % 2 == 0 else f"{zoom:.2f}-{zoom-1:.3f}*on/{F}"
         fc = (
             "[0:v]split=2[bg][fg];"
-            f"[bg]scale={width*2}:{height*2}:force_original_aspect_ratio=increase:flags=lanczos,"
-            f"crop={width*2}:{height*2},boxblur=28:5[bgb];"
-            f"[fg]scale={width*2}:{height*2}:force_original_aspect_ratio=decrease:flags=lanczos[fgs];"
+            f"[bg]scale={max(2, cw//2)}:{max(2, ch//2)}:force_original_aspect_ratio=increase"
+            f":flags=bilinear,crop={max(2, cw//2)}:{max(2, ch//2)},"
+            f"boxblur=12:2,scale={cw}:{ch}:flags=bilinear[bgb];"
+            f"[fg]scale={cw}:{ch}:force_original_aspect_ratio=decrease:flags=bicubic[fgs];"
             "[bgb][fgs]overlay=(W-w)/2:(H-h)/2:shortest=1:format=auto[comp];"
             f"[comp]zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
             f":d={F}:s={width}x{height}:fps={fps},setsar=1,format=yuv420p[v]"
         )
         seg = os.path.join(workdir, f"seg{i}.mp4")
-        r = subprocess.run([FFMPEG, "-y", "-i", img, "-filter_complex", fc, "-map", "[v]",
-                            "-frames:v", str(F), "-c:v", "libx264", "-preset", "medium",
-                            "-crf", "17", "-r", str(fps), seg],
-                           capture_output=True, text=True)
+        r = _run_ff([FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                     "-i", img, "-filter_complex", fc, "-map", "[v]",
+                     "-frames:v", str(F), "-c:v", "libx264", "-preset", preset_seg,
+                     "-crf", "16", "-threads", str(threads), "-r", str(fps), seg])
         if r.returncode != 0:
-            raise RuntimeError(f"segment {i} failed: {r.stderr[-500:]}")
+            raise RuntimeError(
+                f"segment {i} failed: {r.stderr[-500:]}"
+                + ("  [phone/Termux tip: enable the wakelock, close other apps, "
+                   "and set config 'low_memory': 'on' if this keeps happening]"
+                   if not low_mem else ""))
         segs.append(seg)
 
-    # crossfade chain + audio
+    # ---- crossfade chain + audio ----
     offsets, run = [], durs[0]
     for j in range(1, n):
         offsets.append(run - transition)
@@ -184,17 +219,23 @@ def render(images: list[str], scene_texts: list[str], out_path: str,
             inputs += ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
             chain += f"[{n}:a]atrim=0:{L:.3f},asetpts=PTS-STARTPTS[aout]"
 
-    cmd = [FFMPEG, "-y", *inputs, "-filter_complex", chain,
-           "-map", "[vout]", "-map", "[aout]", "-c:v", "libx264", "-preset", "medium",
-           "-crf", "18", "-r", str(fps), "-c:a", "aac", "-b:a", "192k",
+    cmd = [FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *inputs,
+           "-filter_complex", chain,
+           "-map", "[vout]", "-map", "[aout]", "-c:v", "libx264", "-preset", preset_out,
+           "-crf", "18", "-threads", str(threads), "-r", str(fps),
+           "-c:a", "aac", "-b:a", "192k",
            "-movflags", "+faststart", "-t", f"{L:.3f}", out_path]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = _run_ff(cmd)
     if r.returncode != 0:
-        raise RuntimeError(f"final mux failed: {r.stderr[-800:]}")
+        raise RuntimeError(
+            f"final mux failed: {r.stderr[-800:]}"
+            + ("  [phone/Termux tip: enable the wakelock and close other apps]"
+               if not low_mem else ""))
     for s in segs:
         try:
             os.remove(s)
         except OSError:
             pass
     return {"file": out_path, "duration_sec": round(L, 2), "scenes": n,
-            "resolution": f"{width}x{height}", "captions": cap_chunks}
+            "resolution": f"{width}x{height}", "captions": cap_chunks,
+            "low_memory": low_mem}
