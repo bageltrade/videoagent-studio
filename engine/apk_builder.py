@@ -19,7 +19,11 @@ def discover():
     for root in (os.environ.get('ANDROID_HOME',''), os.environ.get('ANDROID_SDK_ROOT',''),
                  os.path.expanduser('~/android-sdk'), os.path.expanduser('~/Android/Sdk')):
         if root:
-            candidates.extend(sorted(glob.glob(os.path.join(root,'platforms','android-*','android.jar')), reverse=True))
+            jars=glob.glob(os.path.join(root,'platforms','android-*','android.jar'))
+            def api_level(p):
+                m=re.search(r'android-(\d+)',p)
+                return int(m.group(1)) if m else -1
+            candidates.extend(sorted(jars, key=api_level, reverse=True))
     jar = next((os.path.realpath(p) for p in candidates if p and os.path.isfile(p) and zipfile.is_zipfile(p)), None)
     missing = [x for x in ('java','keytool','aapt2','d8','apksigner') if not tools[x]]
     if not tools['ecj'] and not tools['javac']: missing.append('ecj or javac')
@@ -79,6 +83,26 @@ def _signing_key(package, private_dir, tools):
     return store,pw
 
 
+def inspect(path):
+    """Verify signature and report manifest metadata; this is not a safety scan."""
+    aapt=shutil.which('aapt2'); signer=shutil.which('apksigner')
+    if not aapt or not signer: raise ApkBuildError('APK inspection needs aapt2 and apksigner')
+    if not os.path.isfile(path) or not zipfile.is_zipfile(path): raise ApkBuildError('Not a readable APK')
+    report=_run([signer,'verify','--verbose','--print-certs',path])
+    manifest=_run([aapt,'dump','badging',path])
+    def get(pattern):
+        m=re.search(pattern,manifest,re.M)
+        return m.group(1) if m else None
+    sign={f'v{i}':bool(re.search(rf'Verified using v{i} scheme[^:]*:\s*true',report,re.I)) for i in (1,2,3)}
+    cert=re.search(r'Signer #1 certificate SHA-256 digest:\s*(\S+)',report)
+    return {'package':get(r"^package: name='([^']+)'"), 'label':get(r"^application-label:'([^']*)'"),
+            'version_code':get(r"^package:.*?versionCode='([^']*)'"), 'min_sdk':get(r"^minSdkVersion:'([^']+)'"),
+            'target_sdk':get(r"^targetSdkVersion:'([^']+)'"), 'launcher_activity':get(r"^launchable-activity: name='([^']+)'"),
+            'icon_resource':get(r"^application:.*?icon='([^']+)'"),
+            'permissions':re.findall(r"^uses-permission(?:-sdk-\d+)?: name='([^']+)'",manifest,re.M),
+            'signatures':sign, 'certificate_sha256':cert.group(1) if cert else None,
+            'bytes':os.path.getsize(path), 'note':'Signature and manifest checks only; no malware or runtime testing.'}
+
 def build(project, output, private_dir, min_sdk=23, target_sdk=35):
     envinfo=discover()
     if not envinfo['ready']:
@@ -99,6 +123,14 @@ def build(project, output, private_dir, min_sdk=23, target_sdk=35):
             val=sdk.get(ANDROID+attr)
             if val and (not val.isdigit() or int(val)!=expected): raise ApkBuildError(f'Manifest {attr} must match the builder value {expected}')
     src=_files_beneath(project,'src','.java'); _files_beneath(project,'res'); _files_beneath(project,'assets')
+    libs=_files_beneath(project,'libs','.jar')
+    if len(libs)>10 or any(os.path.getsize(p)>20*1024*1024 or not zipfile.is_zipfile(p) for p in libs):
+        raise ApkBuildError('At most 10 valid JAR libraries (20 MB each) are supported')
+    for lib in libs:
+        with zipfile.ZipFile(lib) as z:
+            entries = z.infolist()
+            if len(entries)>10000 or sum(e.file_size for e in entries)>60*1024*1024:
+                raise ApkBuildError('A JAR exceeds the entry count or expanded size limit')
     if not src: raise ApkBuildError('No Java source found under project/src')
     if len(src)>500: raise ApkBuildError('At most 500 Java files are supported')
     output=os.path.abspath(output);os.makedirs(os.path.dirname(output),exist_ok=True)
@@ -115,11 +147,13 @@ def build(project, output, private_dir, min_sdk=23, target_sdk=35):
         link.append(compiled);_run(link)
         sources=src+_files_beneath(temp,'generated','.java')
         compiler=tools['ecj'] or tools['javac']
-        cmd=[compiler,'-source','1.8','-target','1.8','-proc:none','-bootclasspath',jar,'-d',os.path.join(temp,'classes'),*sources]
+        cmd=[compiler,'-source','1.8','-target','1.8','-proc:none','-bootclasspath',jar]
+        if libs: cmd += ['-classpath',os.pathsep.join(libs)]
+        cmd += ['-d',os.path.join(temp,'classes'),*sources]
         _run(cmd)
         classes=_files_beneath(temp,'classes','.class')
         if not classes: raise ApkBuildError('Java compiler produced no classes')
-        _run([tools['d8'],'--min-api',str(min_sdk),'--lib',jar,'--output',os.path.join(temp,'dex'),*classes])
+        _run([tools['d8'],'--min-api',str(min_sdk),'--lib',jar,'--output',os.path.join(temp,'dex'),*classes,*libs])
         dex=glob.glob(os.path.join(temp,'dex','classes*.dex'))
         if not dex: raise ApkBuildError('d8 produced no DEX files')
         with zipfile.ZipFile(base,'a') as z:
@@ -134,8 +168,13 @@ def build(project, output, private_dir, min_sdk=23, target_sdk=35):
         report=_run([tools['apksigner'],'verify','--verbose','--print-certs','--min-sdk-version',str(min_sdk),'--max-sdk-version',str(target_sdk),signed])
         schemes={f'v{i}':bool(re.search(rf'Verified using v{i} scheme[^:]*:\s*true',report,re.I)) for i in (1,2,3)}
         if not all(schemes.values()): raise ApkBuildError('APK verification did not confirm all v1, v2 and v3 signatures: '+report[-2500:])
-        tmpout=output+'.tmp';shutil.copyfile(signed,tmpout);os.replace(tmpout,output)
+        fd,tmpout=tempfile.mkstemp(prefix='.apk-output-',suffix='.tmp',dir=os.path.dirname(output))
+        os.close(fd)
+        try:
+            shutil.copyfile(signed,tmpout);os.replace(tmpout,output)
+        finally:
+            if os.path.exists(tmpout): os.remove(tmpout)
         cert=re.search(r'Signer #1 certificate SHA-256 digest:\s*(\S+)',report)
     return {'file':output,'package':package,'bytes':os.path.getsize(output),'min_sdk':min_sdk,'target_sdk':target_sdk,
-            'signatures':schemes,'certificate_sha256':cert.group(1) if cert else None,'zipaligned':bool(tools['zipalign']),
+            'signatures':schemes,'certificate_sha256':cert.group(1) if cert else None,'zipaligned':bool(tools['zipalign']), 'libraries':len(libs),
             'signing_note':'Locally self-signed with a persistent per-package key; back up the private key securely for updates.'}

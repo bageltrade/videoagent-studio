@@ -20,7 +20,10 @@ TOOL_SCHEMAS = [
          "filename": {"type": "string"}, "width": {"type": "integer"}, "height": {"type": "integer"}},
         ["prompt"]),
     _fn("android_build_environment", "Check locally installed Android APK build tools and android.jar. Does not install or download anything.", {}, []),
-    _fn("build_android_apk", "Build and locally sign a simple Android Java project in the workspace using aapt2, ecj or javac, d8 and apksigner. Project must contain AndroidManifest.xml, src/**/*.java, optional res/ and assets/. Uses Android framework APIs only: no Gradle, Kotlin, AndroidX, third-party dependencies or native code. Returns a downloadable signed APK with v1/v2/v3 verification. Self-signed for local testing, not a production release key.",
+    _fn("create_android_icon", "Turn an existing workspace image into Android legacy, round, and adaptive launcher icon resources. Returns manifest attributes; add them to <application> before building. No network, no automatic manifest changes.",
+        {"project_dir":{"type":"string"}, "image_path":{"type":"string"}, "background":{"type":"string", "description":"Hex #RRGGBB, default #143A35"}, "overwrite":{"type":"boolean", "description":"Replace existing icon resources only when explicitly requested"}}, ["project_dir","image_path"]),
+    _fn("inspect_android_apk", "Verify an APK signature and inspect its package, launcher, icon and declared permissions. This is not a malware scan or device test.", {"path":{"type":"string", "description":"Workspace-relative APK path"}}, ["path"]),
+    _fn("build_android_apk", "Build and locally sign a simple Android Java project in the workspace using aapt2, ecj or javac, d8 and apksigner. Project must contain AndroidManifest.xml, src/**/*.java, optional res/ and assets/ and optional libs/*.jar (plain Java bytecode; no AAR/resource merging). No Gradle, Kotlin, AndroidX resource merging, or native code. Returns a downloadable signed APK with v1/v2/v3 verification. Self-signed for local testing, not a production release key.",
         {"project_dir": {"type":"string", "description":"Workspace-relative project directory"}, "output_name": {"type":"string", "description":"APK filename"},
          "min_sdk": {"type":"integer", "description":"Default 23"}, "target_sdk": {"type":"integer", "description":"Default 35; use a matching Android platform jar"}}, ["project_dir"]),
     _fn("inspect_images", "Check images for dimensions, obvious exposure problems and exact duplicates before rendering. Heuristic only: cannot assess anatomy, watermark, or visual subject matter.",
@@ -206,6 +209,28 @@ class ToolExecutor:
                 "tools": {k: bool(v) for k, v in info['tools'].items()},
                 "android_jar": info['android_jar'],
                 "help": "Install java keytool aapt2 ecj d8 apksigner (and optionally zipalign); set ANDROID_JAR to an Android SDK platform android.jar. No automatic download or install is performed."}
+
+    def create_android_icon(self, project_dir: str, image_path: str, background: str = '#143A35', overwrite: bool = False, **_) -> dict:
+        from .apk_icons import create_launcher_icons
+        project = os.path.realpath(self._resolve(project_dir))
+        source = os.path.realpath(self._resolve(image_path))
+        if not (project == self.ws or project.startswith(self.ws + os.sep)):
+            raise ToolError("Project directory must be inside workspace")
+        if not source.startswith(self.ws + os.sep) or not os.path.isfile(source):
+            raise ToolError("Icon image must be a workspace file")
+        os.makedirs(project, exist_ok=True)
+        result = create_launcher_icons(project, source, background, overwrite)
+        result['file'] = self._rel(os.path.join(project,'res','mipmap-xxxhdpi','ic_launcher.png'))
+        return result
+
+    def inspect_android_apk(self, path: str, **_) -> dict:
+        from .apk_builder import inspect
+        apk = os.path.realpath(self._resolve(path))
+        if not apk.startswith(self.ws + os.sep) or not apk.lower().endswith('.apk'):
+            raise ToolError("APK must be a workspace .apk file")
+        result = inspect(apk)
+        result['file'] = self._rel(apk)
+        return result
 
     def build_android_apk(self, project_dir: str, output_name: str = "app.apk", min_sdk: int = 23, target_sdk: int = 35, **_) -> dict:
         from .apk_builder import build

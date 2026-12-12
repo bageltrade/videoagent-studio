@@ -31,11 +31,11 @@ Connect it to **any OpenAI-compatible API** (NVIDIA NIM, OpenAI, OpenRouter, Oll
 
 > Videos use still images with camera motion, not animated characters. Captions use speech word timestamps when generated narration and scene text match; otherwise timing is estimated from word counts. A separate SRT subtitle file is exported. Review results before publishing.
 
-## 🛠️ 27 built-in tools
+## 🛠️ 29 built-in tools
 
 | | |
 |---|---|
-| **Android** | `android_build_environment` · `build_android_apk` |
+| **Android** | `android_build_environment` · `create_android_icon` · `build_android_apk` · `inspect_android_apk` |
 | **Media** | `generate_image` · `inspect_images` · `edit_image` · `image_variations` · `generate_speech` · `list_tts_voices` |
 | **Video** | `render_video` (Ken Burns + crossfades + captions + music) · `video_info` · `trim_video` · `concat_videos` · `extract_audio` · `mix_audio` · `ffmpeg_run` |
 | **Web** | `web_search` · `web_fetch` · `web_screenshot` · `download_url` |
@@ -44,7 +44,7 @@ Connect it to **any OpenAI-compatible API** (NVIDIA NIM, OpenAI, OpenRouter, Oll
 
 ## 📱 Build simple Android APKs on Termux
 
-The agent can generate and build **Java + Android framework** projects with a manifest, `src/`, optional `res/` and `assets/`. This is not a Gradle/Kotlin/Compose/AndroidX builder. It runs `aapt2`, `ecj` (or `javac`), `d8` and `apksigner`, verifies v1/v2/v3 signatures and gives you a downloadable APK. Device installation and runtime behavior still need testing on an Android device.
+The agent can generate and build **Java + Android framework** projects with a manifest, `src/`, optional `res/`, `assets/`, and locally supplied plain Java `.jar` libraries in `libs/`. It can generate launcher icon resources for different screen densities from a workspace image and inspect an APK’s package, permissions, icon and signatures. JAR libraries are limited to 10 files, 20 MB each, and are not automatically downloaded. This is not a Gradle/Kotlin/Compose builder and does not merge Android AAR resources/manifests, so many AndroidX libraries and arbitrary dependencies are not supported. It runs `aapt2`, `ecj` (or `javac`), `d8` and `apksigner`, verifies v1/v2/v3 signatures and gives you a downloadable APK. Signature and manifest inspection is not a security scan. Device installation and runtime behavior still need testing on an Android device.
 
 Install tools in Termux:
 ```bash
@@ -60,6 +60,8 @@ curl -fL https://dl.google.com/android/repository/platform-35_r02.zip -o "$HOME/
 unzip -oj "$HOME/android-platform-35.zip" android-35/android.jar -d "$HOME/android-sdk/platforms/android-35"
 rm "$HOME/android-platform-35.zip"
 ```
+
+To set a custom logo, ask the agent to create one or attach an image, then use `create_android_icon`. Its returned `android:icon` and `android:roundIcon` attributes must be included in the application manifest. The tool does not modify your manifest and refuses to overwrite icon resources unless requested.
 
 The default SDK location is detected automatically. Restart Studio and ask: *"Check the Android build environment, then create and build a simple offline notes APK."* The APK appears in the tool result and Assets gallery.
 
