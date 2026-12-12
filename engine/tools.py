@@ -1,4 +1,4 @@
-"""Tool schemas + executor for the VideoAgent engine — 24 tools."""
+"""Tool schemas and executor for the VideoAgent engine."""
 import ast, base64, io, json, math, os, re, shlex, shutil, subprocess, sys, time
 import urllib.parse, zipfile
 from datetime import datetime
@@ -19,6 +19,10 @@ TOOL_SCHEMAS = [
         {"prompt": {"type": "string", "description": "Detailed description. For video scenes include: '3D animated movie render, Pixar-quality cartoon style, cinematic dramatic lighting, rich saturated colors, no text, no watermark, vertical 9:16 composition' and keep character descriptions identical across scenes."},
          "filename": {"type": "string"}, "width": {"type": "integer"}, "height": {"type": "integer"}},
         ["prompt"]),
+    _fn("android_build_environment", "Check locally installed Android APK build tools and android.jar. Does not install or download anything.", {}, []),
+    _fn("build_android_apk", "Build and locally sign a simple Android Java project in the workspace using aapt2, ecj or javac, d8 and apksigner. Project must contain AndroidManifest.xml, src/**/*.java, optional res/ and assets/. Uses Android framework APIs only: no Gradle, Kotlin, AndroidX, third-party dependencies or native code. Returns a downloadable signed APK with v1/v2/v3 verification. Self-signed for local testing, not a production release key.",
+        {"project_dir": {"type":"string", "description":"Workspace-relative project directory"}, "output_name": {"type":"string", "description":"APK filename"},
+         "min_sdk": {"type":"integer", "description":"Default 23"}, "target_sdk": {"type":"integer", "description":"Default 35; use a matching Android platform jar"}}, ["project_dir"]),
     _fn("inspect_images", "Check images for dimensions, obvious exposure problems and exact duplicates before rendering. Heuristic only: cannot assess anatomy, watermark, or visual subject matter.",
         {"paths": {"type": "array", "items": {"type": "string"}, "description": "Workspace-relative image paths, up to 30"}}, ["paths"]),
     _fn("generate_speech",
@@ -194,6 +198,30 @@ class ToolExecutor:
                 entry['error'] = str(exc)
             results.append(entry)
         return {"images": results, "note": "Basic technical heuristics only; not an assessment of image content or anatomy."}
+
+    def android_build_environment(self, **_) -> dict:
+        from .apk_builder import discover
+        info = discover()
+        return {"ready": info['ready'], "missing": info['missing'],
+                "tools": {k: bool(v) for k, v in info['tools'].items()},
+                "android_jar": info['android_jar'],
+                "help": "Install java keytool aapt2 ecj d8 apksigner (and optionally zipalign); set ANDROID_JAR to an Android SDK platform android.jar. No automatic download or install is performed."}
+
+    def build_android_apk(self, project_dir: str, output_name: str = "app.apk", min_sdk: int = 23, target_sdk: int = 35, **_) -> dict:
+        from .apk_builder import build
+        from .config import DATA
+        project = os.path.realpath(self._resolve(project_dir))
+        if not (project == self.ws or project.startswith(self.ws + os.sep)) or not os.path.isdir(project):
+            raise ToolError("Project directory must exist inside the workspace")
+        name = os.path.basename(output_name or 'app.apk')
+        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.apk', name, re.I):
+            raise ToolError("Use a simple APK filename, for example app.apk")
+        out = self._resolve(os.path.join('apks', name))
+        if not os.path.realpath(out).startswith(self.ws + os.sep):
+            raise ToolError("APK output must remain inside the workspace")
+        result = build(project, out, os.path.join(DATA, 'apk_signing'), min_sdk, target_sdk)
+        result['file'] = self._rel(out)
+        return result
 
     # ================= media: images =================
     def _gen_image_pollinations(self, prompt: str, w: int, h: int) -> bytes:

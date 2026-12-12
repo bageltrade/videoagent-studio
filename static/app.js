@@ -183,6 +183,9 @@ function mediaEl(rel) {
   } else if (isAud(rel)) {
     inner = document.createElement("audio");
     inner.src = fileUrl(rel); inner.controls = true;
+  } else if (/\.apk$/i.test(rel)) {
+    inner = document.createElement("div"); inner.className = "zip-chip";
+    inner.textContent = "📱 Android APK · " + rel.split("/").pop();
   } else if (/\.zip$/i.test(rel)) {
     inner = document.createElement("div");
     inner.className = "zip-chip";
@@ -553,7 +556,7 @@ async function openGallery(kind) {
     } else {
       inner = document.createElement("div");
       inner.className = "zip-chip";
-      inner.textContent = (it.path.toLowerCase().endsWith(".srt") ? "💬 " : "📦 ") + it.path.split("/").pop();
+      inner.textContent = (it.path.toLowerCase().endsWith(".srt") ? "💬 " : it.path.toLowerCase().endsWith(".apk") ? "📱 " : "📦 ") + it.path.split("/").pop();
     }
     wrap.appendChild(inner);
     const a = document.createElement("a");

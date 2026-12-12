@@ -31,15 +31,39 @@ Connect it to **any OpenAI-compatible API** (NVIDIA NIM, OpenAI, OpenRouter, Oll
 
 > Videos use still images with camera motion, not animated characters. Captions use speech word timestamps when generated narration and scene text match; otherwise timing is estimated from word counts. A separate SRT subtitle file is exported. Review results before publishing.
 
-## 🛠️ 25 built-in tools
+## 🛠️ 27 built-in tools
 
 | | |
 |---|---|
+| **Android** | `android_build_environment` · `build_android_apk` |
 | **Media** | `generate_image` · `inspect_images` · `edit_image` · `image_variations` · `generate_speech` · `list_tts_voices` |
 | **Video** | `render_video` (Ken Burns + crossfades + captions + music) · `video_info` · `trim_video` · `concat_videos` · `extract_audio` · `mix_audio` · `ffmpeg_run` |
 | **Web** | `web_search` · `web_fetch` · `web_screenshot` · `download_url` |
 | **Workspace** | `write_file` · `read_file` · `list_files` · `zip_files` · `run_python` |
 | **Utility** | `calculate` · `current_datetime` · `spawn_subagent` |
+
+## 📱 Build simple Android APKs on Termux
+
+The agent can generate and build **Java + Android framework** projects with a manifest, `src/`, optional `res/` and `assets/`. This is not a Gradle/Kotlin/Compose/AndroidX builder. It runs `aapt2`, `ecj` (or `javac`), `d8` and `apksigner`, verifies v1/v2/v3 signatures and gives you a downloadable APK. Device installation and runtime behavior still need testing on an Android device.
+
+Install tools in Termux:
+```bash
+pkg install -y openjdk-17 aapt2 apksigner ecj d8 curl unzip
+# Optional but recommended for aligned APKs:
+pkg install -y zipalign
+```
+Check that `keytool` exists (`command -v keytool`); it normally comes with the JDK. You also need an **Android SDK platform 35 `android.jar`**. If you already have it, set `ANDROID_JAR` to its path. Otherwise, this optional command downloads Google's Android 35 platform archive (~62 MB) and extracts only `android.jar` (~26 MB). Review the Android SDK license/terms before downloading:
+
+```bash
+mkdir -p "$HOME/android-sdk/platforms/android-35"
+curl -fL https://dl.google.com/android/repository/platform-35_r02.zip -o "$HOME/android-platform-35.zip"
+unzip -oj "$HOME/android-platform-35.zip" android-35/android.jar -d "$HOME/android-sdk/platforms/android-35"
+rm "$HOME/android-platform-35.zip"
+```
+
+The default SDK location is detected automatically. Restart Studio and ask: *"Check the Android build environment, then create and build a simple offline notes APK."* The APK appears in the tool result and Assets gallery.
+
+**Signing and security:** Studio creates a unique, self-signed local key per package in `data/apk_signing/`, outside downloadable projects and the repository. Keys are reused for future versions. They are **not automatically backed up**: keep that entire directory in a secure private backup, including the password files. Anyone with the key and password can sign your app; do not share them. Losing the key generally prevents updating an already-installed app signed with it. Local self-signed APKs are for testing; configure your own secure release/Play signing workflow for distribution. Android may show installation warnings.
 
 ## 🖼️ Screenshots
 

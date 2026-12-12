@@ -222,7 +222,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "not found"}, 404)
         if not os.path.isfile(p):
             return self._json({"error": "not found"}, 404)
-        ctype = mimetypes.guess_type(p)[0] or "application/octet-stream"
+        ctype = "application/vnd.android.package-archive" if p.lower().endswith(".apk") else (mimetypes.guess_type(p)[0] or "application/octet-stream")
         with open(p, "rb") as f:
             data = f.read()
         self._headers(200, ctype, length=len(data))
@@ -409,7 +409,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "not found"}, 404)
 
         size = os.path.getsize(p)
-        ctype = mimetypes.guess_type(p)[0] or "application/octet-stream"
+        ctype = "application/vnd.android.package-archive" if p.lower().endswith(".apk") else (mimetypes.guess_type(p)[0] or "application/octet-stream")
         extra = {}
         if str(download) in ("1", "true", "yes"):
             extra["Content-Disposition"] = f'attachment; filename="{os.path.basename(p)}"'
@@ -458,7 +458,7 @@ class Handler(BaseHTTPRequestHandler):
                 for dp, _, fns in os.walk(ws):
                     for fn in fns:
                         if fn.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".mp4",
-                                                ".mp3", ".wav", ".zip", ".srt")):
+                                                ".mp3", ".wav", ".zip", ".srt", ".apk")):
                             p = os.path.join(dp, fn)
                             items.append({
                                 "session": sid,
