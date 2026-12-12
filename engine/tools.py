@@ -462,13 +462,39 @@ class ToolExecutor:
         rate = rate or self.cfg.get("tts_rate", "+0%")
 
         async def _go():
-            await edge_tts.Communicate(text, voice=voice, rate=rate).save(out)
-
+            import hashlib, tempfile
+            words = []
+            fd, tmp = tempfile.mkstemp(prefix='.speech_', suffix='.mp3', dir=os.path.dirname(out))
+            os.close(fd)
+            try:
+                digest = hashlib.sha256()
+                communicate = edge_tts.Communicate(text, voice=voice, rate=rate, boundary='WordBoundary')
+                with open(tmp, 'wb') as f:
+                    async for chunk in communicate.stream():
+                        if chunk['type'] == 'audio':
+                            f.write(chunk['data']); digest.update(chunk['data'])
+                        elif chunk['type'] == 'WordBoundary':
+                            words.append({'text': chunk['text'], 'start': chunk['offset']/10000000,
+                                          'duration': chunk['duration']/10000000})
+                os.replace(tmp, out)
+                sidecar = out + '.words.json'
+                payload = {'version': 1, 'audio_sha256': digest.hexdigest(), 'words': words}
+                fd2, meta_tmp = tempfile.mkstemp(prefix='.words_', suffix='.json', dir=os.path.dirname(out))
+                try:
+                    with os.fdopen(fd2, 'w', encoding='utf-8') as f:
+                        json.dump(payload, f, ensure_ascii=False)
+                    os.replace(meta_tmp, sidecar)
+                finally:
+                    if os.path.exists(meta_tmp): os.remove(meta_tmp)
+                return len(words)
+            finally:
+                if os.path.exists(tmp): os.remove(tmp)
         try:
-            asyncio.run(_go())
+            word_count = asyncio.run(_go())
         except Exception as e:
             raise ToolError(f"TTS failed ({voice}): {e}")
-        return {"file": self._rel(out), "chars": len(text), "voice": voice}
+        return {"file": self._rel(out), "chars": len(text), "voice": voice,
+                "word_timestamps": word_count, "timing_file": self._rel(out + '.words.json')}
 
     def list_tts_voices(self, language_prefix: str = "", **_) -> dict:
         import asyncio
@@ -516,6 +542,9 @@ class ToolExecutor:
                 workdir=jobdir, threads=(1 if low else 2),
                 low_mem=low, caption_style=caption_style, motion=motion)
         meta["file"] = self._rel(out)
+        if meta.get("subtitle_file"):
+            meta["subtitle_file"] = self._rel(meta["subtitle_file"])
+            meta["files"] = [meta["subtitle_file"]]
         return meta
 
     def video_info(self, path: str, **_) -> dict:

@@ -24,11 +24,12 @@ Connect it to **any OpenAI-compatible API** (NVIDIA NIM, OpenAI, OpenRouter, Oll
 - 🧼 **Provider-logo detection** — attempts to detect and remove known logos; review output because detection can miss or affect image details
 - 🪶 **Phone-friendly rendering** — automatic low-memory mode on Termux/Android; device stability depends on available memory
 - ✨ **Creative brief** — choose topic, duration, mood, visual style and captions, then edit the prompt before sending
+- ⏱️ **Speech-synced captions** — matching Edge TTS word timestamps drive captions and scene changes; an editable SRT is saved alongside the video (fallback: estimated timing)
 - 🎥 **Flexible rendering** — cinematic, gentle or still camera motion; bold, clean or cinematic captions
 - 🔎 **Image checks** — detect unreadable files, low resolution, extreme brightness and exact duplicates; not a content or anatomy check
 - 🧠 **Thinking that auto-collapses** — expandable on tap, out of the way when done
 
-> Videos use still images with camera motion, not animated characters. Caption timing is estimated from word counts, not aligned to the actual narration. Review results before publishing.
+> Videos use still images with camera motion, not animated characters. Captions use speech word timestamps when generated narration and scene text match; otherwise timing is estimated from word counts. A separate SRT subtitle file is exported. Review results before publishing.
 
 ## 🛠️ 25 built-in tools
 

@@ -458,7 +458,7 @@ class Handler(BaseHTTPRequestHandler):
                 for dp, _, fns in os.walk(ws):
                     for fn in fns:
                         if fn.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".mp4",
-                                                ".mp3", ".wav", ".zip")):
+                                                ".mp3", ".wav", ".zip", ".srt")):
                             p = os.path.join(dp, fn)
                             items.append({
                                 "session": sid,

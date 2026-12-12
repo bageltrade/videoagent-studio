@@ -33,6 +33,29 @@ class StudioUpgradeTests(unittest.TestCase):
         with wave.open(p,'rb') as w:
             self.assertEqual(w.getnchannels(),2)
             self.assertEqual(w.getnframes(),int(2.4*44100))
+    def test_verified_speech_timestamps_and_fallback(self):
+        import hashlib, json
+        from engine.videogen import _speech_words, caption_events
+        path=os.path.join(self.ws,'speech.mp3')
+        with open(path,'wb') as f: f.write(b'simulated audio')
+        digest=hashlib.sha256(b'simulated audio').hexdigest()
+        words=[{'text':'Hello','start':0.2,'duration':0.4}, {'text':'world','start':1.2,'duration':0.5}]
+        with open(path+'.words.json','w') as f: json.dump({'version':1,'audio_sha256':digest,'words':words},f)
+        verified=_speech_words(path,['Hello','world'],2.0)
+        self.assertEqual(verified,words)
+        events=caption_events(['Hello','world'],2.0,.4,verified)
+        self.assertAlmostEqual(events[0][0],.6)
+        self.assertAlmostEqual(events[1][0],1.6)
+        self.assertIsNone(_speech_words(path,['different words'],2.0))
+        with open(path,'ab') as f: f.write(b'changed')
+        self.assertIsNone(_speech_words(path,['Hello','world'],2.0))
+    def test_render_exports_srt_and_estimates_for_unmatched_audio(self):
+        r=self.ex.execute('render_video',dict(scene_images=['images/0.png'],scene_texts=['Hello world'],width=160,height=240,fps=6,music=False,output_name='subtitled.mp4'))
+        self.assertTrue(r['ok'],r)
+        self.assertEqual(r['caption_timing'],'estimated from word counts')
+        self.assertEqual(r['subtitle_file'],'videos/subtitled.srt')
+        with open(os.path.join(self.ws,r['subtitle_file'])) as f: self.assertIn('Hello world',f.read())
+        self.assertIn('videos/subtitled.srt',r['files'])
     def test_invalid_preset(self):
         r=self.ex.execute('render_video',dict(scene_images=['images/0.png'],scene_texts=['hi'],width=160,height=240,motion='fly'))
         self.assertFalse(r['ok'])

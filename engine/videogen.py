@@ -1,6 +1,6 @@
 """Video pipeline: Ken Burns segments + crossfades + ASS captions + music + voiceover.
 Ports the proven hippo-short assembly into a reusable renderer."""
-import os, re, shutil, subprocess, wave
+import os, re, shutil, subprocess, wave, json, hashlib, math
 import numpy as np
 
 try:
@@ -50,36 +50,89 @@ def _ts(x: float) -> str:
     return f"{h}:{m:02d}:{s:05.2f}"
 
 
-def write_captions(ass_path: str, scene_texts: list[str], vo_dur: float,
-                   vo_delay: float, W: int, H: int, style: str = "bold") -> int:
+def _speech_words(narration: str | None, scene_texts: list[str], vo_dur: float):
+    """Use speech timestamps only when they match BOTH the audio file and scene text."""
+    if not narration: return None
+    try:
+        sidecar = narration + '.words.json'
+        if os.path.getsize(sidecar) > 2_000_000: return None
+        with open(sidecar, encoding='utf-8') as f: data = json.load(f)
+        hasher = hashlib.sha256()
+        with open(narration, 'rb') as f:
+            for chunk in iter(lambda: f.read(1024*1024), b''): hasher.update(chunk)
+        if data.get('version') != 1 or hasher.hexdigest() != data.get('audio_sha256'): return None
+        words = data['words']
+        if not isinstance(words,list) or not 0 < len(words) <= 10000: return None
+        previous = -1.0
+        for w in words:
+            start, duration = float(w['start']), float(w['duration'])
+            if not all(map(math.isfinite,(start,duration))) or start < previous or duration <= 0 or start+duration > vo_dur+1: return None
+            if not isinstance(w['text'],str) or len(w['text']) > 200: return None
+            previous = start
+        # Punctuation differs across TTS services; compare alphanumeric characters.
+        norm = lambda x: ''.join(c.casefold() for c in x if c.isalnum())
+        if norm(' '.join(scene_texts)) != norm(' '.join(w['text'] for w in words)): return None
+        # Only use boundaries when one whitespace token corresponds to one TTS word.
+        text_words = ' '.join(scene_texts).split()
+        if len(text_words) != len(words) or any(norm(t) != norm(w['text']) for t,w in zip(text_words,words)):
+            return None
+        return words
+    except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
+        return None
+
+
+def caption_events(scene_texts, vo_dur, vo_delay, words=None):
     chunks = []
-    for t in scene_texts:
-        ws = t.split()
-        for i in range(0, len(ws), 5):
-            chunks.append(" ".join(ws[i:i + 5]))
-    if not chunks:
-        return 0
-    tot = sum(len(c.split()) for c in chunks)
+    offset = 0
+    for text in scene_texts:
+        items = text.split()
+        for i in range(0, len(items), 5):
+            part = items[i:i+5]
+            chunks.append((" ".join(part), offset+i, len(part)))
+        offset += len(items)
+    if not chunks: return []
+    events = []
+    cursor = vo_delay
+    for text, start_index, count in chunks:
+        if words:
+            start = vo_delay + float(words[start_index]['start'])
+            last = words[start_index+count-1]
+            end = vo_delay + float(last['start']) + float(last['duration'])
+        else:
+            start = cursor; end = start + count / offset * vo_dur; cursor = end
+        events.append((start, end, text))
+    return events
+
+
+def write_captions(ass_path: str, scene_texts: list[str], vo_dur: float,
+                   vo_delay: float, W: int, H: int, style: str = "bold", words=None,
+                   srt_path=None) -> int:
+    events = caption_events(scene_texts, vo_dur, vo_delay, words)
+    if not events: return 0
     styles = {"bold": (0.061, 5, 2), "clean": (0.047, 3, 1), "cinematic": (0.053, 4, 2)}
     if style not in styles: raise ValueError("caption_style must be bold, clean or cinematic")
     size, outline, shadow = styles[style]
+    margin=max(8,int(W*.055))
     lines = [
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}",
         "WrapStyle: 0", "", "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        f"Style: Cap,DejaVu Sans,{int(W*size)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,1,0,0,0,100,100,0,0,1,{outline},{shadow},2,60,60,{int(H*0.177)},1",
+        f"Style: Cap,DejaVu Sans,{int(W*size)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,1,0,0,0,100,100,0,0,1,{outline},{shadow},2,{margin},{margin},{int(H*0.177)},1",
         "", "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
-    t0 = vo_delay
-    for c in chunks:
-        d = len(c.split()) / tot * vo_dur
-        c = c.replace("\\", "\\\\").replace("{", "(").replace("}", ")")
-        lines.append(f"Dialogue: 0,{_ts(t0)},{_ts(t0 + d)},Cap,,0,0,0,,{c}")
-        t0 += d
-    with open(ass_path, "w") as f:
-        f.write("\n".join(lines))
-    return len(chunks)
+    def srt_time(t):
+        ms = max(0,round(t*1000)); h,ms=divmod(ms,3600000); m,ms=divmod(ms,60000); sec,ms=divmod(ms,1000)
+        return f"{h:02d}:{m:02d}:{sec:02d},{ms:03d}"
+    subtitles=[]
+    for i,(start,end,text) in enumerate(events,1):
+        safe = text.replace("\\", "\\\\").replace("{", "(").replace("}", ")")
+        lines.append(f"Dialogue: 0,{_ts(start)},{_ts(end)},Cap,,0,0,0,,{safe}")
+        subtitles.append(f"{i}\n{srt_time(start)} --> {srt_time(end)}\n{text}\n")
+    with open(ass_path, "w", encoding='utf-8') as f: f.write("\n".join(lines))
+    if srt_path:
+        with open(srt_path, "w", encoding='utf-8') as f: f.write("\n".join(subtitles))
+    return len(events)
 
 
 def _run_ff(cmd, timeout=1800):
@@ -138,6 +191,7 @@ def render(images: list[str], scene_texts: list[str], out_path: str,
         vo_dur = 3.2 * len(images)
         L = vo_dur + 0.8
 
+    timed_words = _speech_words(narration, scene_texts, vo_dur)
     n = len(images)
     sum_needed = L + (n - 1) * transition
     weights = [max(1, len((scene_texts[i] if i < len(scene_texts) else "").split()))
@@ -146,15 +200,37 @@ def render(images: list[str], scene_texts: list[str], out_path: str,
         weights = [1] * n
     frames = [max(2, int(round(sum_needed * w / sum(weights) * fps))) for w in weights]
     durs = [f / fps for f in frames]
+    scene_timing = "estimated from word counts"
+    if timed_words and len(scene_texts) == n and n > 1 and all(t.split() for t in scene_texts):
+        # Place each crossfade halfway through the natural pause at a scene boundary.
+        indexes, position = [], 0
+        for text in scene_texts[:-1]:
+            position += len(text.split())
+            indexes.append(position)
+        centers = []
+        for idx in indexes:
+            prev, nxt = timed_words[idx-1], timed_words[idx]
+            centers.append(vo_delay + (float(prev['start']) + float(prev['duration']) + float(nxt['start'])) / 2)
+        offsets_target = [center - transition/2 for center in centers]
+        if (offsets_target[0] > 0.15 and offsets_target[-1] + transition < L - .15 and
+                all(b-a > transition + .15 for a,b in zip(offsets_target, offsets_target[1:]))):
+            lengths = [offsets_target[0] + transition]
+            lengths.extend(b-a+transition for a,b in zip(offsets_target, offsets_target[1:]))
+            lengths.append(L-offsets_target[-1])
+            frames = [max(2,int(round(length*fps))) for length in lengths]
+            durs = [f/fps for f in frames]
+            scene_timing = "speech word boundaries"
 
     # captions
     ass_path = os.path.join(workdir, "captions.ass")
+    srt_path = os.path.join(workdir, "captions.srt")
+    final_srt = os.path.splitext(out_path)[0] + ".srt"
     cap_chunks = 0
     if captions and scene_texts:
         if narration:
-            cap_chunks = write_captions(ass_path, scene_texts, vo_dur, vo_delay, width, height, caption_style)
+            cap_chunks = write_captions(ass_path, scene_texts, vo_dur, vo_delay, width, height, caption_style, timed_words, srt_path)
         else:
-            cap_chunks = write_captions(ass_path, scene_texts, max(0.1, L - 0.4), 0.2, width, height, caption_style)
+            cap_chunks = write_captions(ass_path, scene_texts, max(0.1, L - 0.4), 0.2, width, height, caption_style, None, srt_path)
 
     # ---- segments: blur bg at half res (cheap), compose at canvas res ----
     segs = []
@@ -204,6 +280,11 @@ def render(images: list[str], scene_texts: list[str], out_path: str,
         chain += f"{prev}format=yuv420p[vout];"
 
     inputs = []
+    if cap_chunks:
+        # Publish only after the render succeeds; never expose a half-written SRT.
+        tmp_srt = final_srt + '.tmp'
+        shutil.copyfile(srt_path, tmp_srt)
+        os.replace(tmp_srt, final_srt)
     for s in segs:
         inputs += ["-i", s]
     if narration:
@@ -239,6 +320,11 @@ def render(images: list[str], scene_texts: list[str], out_path: str,
             f"final mux failed: {r.stderr[-800:]}"
             + ("  [phone/Termux tip: enable the wakelock and close other apps]"
                if not low_mem else ""))
+    if cap_chunks:
+        # Publish only after the render succeeds; never expose a half-written SRT.
+        tmp_srt = final_srt + '.tmp'
+        shutil.copyfile(srt_path, tmp_srt)
+        os.replace(tmp_srt, final_srt)
     for s in segs:
         try:
             os.remove(s)
@@ -247,5 +333,6 @@ def render(images: list[str], scene_texts: list[str], out_path: str,
     return {"file": out_path, "duration_sec": round(L, 2), "scenes": n,
             "resolution": f"{width}x{height}", "captions": cap_chunks,
             "low_memory": low_mem, "caption_style": caption_style, "motion": motion,
-            "caption_timing": "estimated from word counts" if cap_chunks else "none",
-            "narration_included": bool(narration), "music_included": bool(music)}
+            "caption_timing": ("speech word boundaries" if timed_words else "estimated from word counts") if cap_chunks else "none",
+            "subtitle_file": final_srt if cap_chunks else None,
+            "scene_timing": scene_timing, "narration_included": bool(narration), "music_included": bool(music)}

@@ -547,9 +547,13 @@ async function openGallery(kind) {
     } else if (isVid(it.path)) {
       inner = document.createElement("video");
       inner.src = url; inner.controls = true;
-    } else {
+    } else if (isAud(it.path)) {
       inner = document.createElement("audio");
       inner.src = url; inner.controls = true;
+    } else {
+      inner = document.createElement("div");
+      inner.className = "zip-chip";
+      inner.textContent = (it.path.toLowerCase().endsWith(".srt") ? "💬 " : "📦 ") + it.path.split("/").pop();
     }
     wrap.appendChild(inner);
     const a = document.createElement("a");
@@ -804,7 +808,7 @@ function init() {
     if (!topic) { toast("Add a video topic first", "err"); $("#briefTopic").focus(); return; }
     const secs = $("#briefLength").value, mood = $("#briefMood").value;
     const style = $("#briefStyle").value, captions = $("#briefCaptions").value;
-    $("#input").value = `Create a ${secs}-second vertical YouTube Short about: ${topic}\n\nMood: ${mood}. Visual style: ${style}. Use consistent recurring characters, a clear hook and distinct visual shots. Research factual claims, write the script, generate images and narration, then render a video with ${captions} captions and cinematic motion. Verify the final video with video_info and report its path and duration. Caption timing is estimated.`;
+    $("#input").value = `Create a ${secs}-second vertical YouTube Short about: ${topic}\n\nMood: ${mood}. Visual style: ${style}. Use consistent recurring characters, a clear hook and distinct visual shots. Research factual claims, write the script, generate images and narration, then render a video with ${captions} captions and cinematic motion. Verify the final video with video_info and report its path and duration. Report the caption timing method and subtitle file.`;
     $("#input").dispatchEvent(new Event("input"));
     briefModal.classList.add("hidden"); $("#input").focus();
   });
